@@ -157,7 +157,7 @@ def wait_for_result_screen(page, seconds: float) -> bool:
 def score_value(score_text: str) -> int:
     """Extract the numeric miles value from Boreen's score chip."""
     # Find the first signed or unsigned integer in the score text.
-    match = re.search(r"-?\\d+", score_text)
+    match = re.search(r"-?\d+", score_text)
 
     # Return zero when no score number is visible.
     return int(match.group()) if match else 0
