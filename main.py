@@ -1,11 +1,11 @@
 """Boreen Cheater application entry point."""
 
-from browser import test_firefox_connection
+from browser import test_read_question
 
 
 def main() -> None:
-    """Run the Firefox connection test."""
-    test_firefox_connection()
+    """Run the question-reading test."""
+    test_read_question()
 
 
 if __name__ == "__main__":
