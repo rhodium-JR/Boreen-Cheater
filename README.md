@@ -1,6 +1,20 @@
 # Boreen Cheater
 
-A local Python project for testing AI-assisted answers in Boreen using a persistent Playwright Firefox profile.
+An automated script to play (cheat at) Boreen. It uses the OpenAI API to generate three plausible, less-obvious answers for each daily question, submits them through Playwright, advances through the journey, and records scores and timings.
+
+This is a personal automation project for experimenting with AI-assisted answers and analysing Boreen results.
+
+## What it does
+
+- Opens Boreen in a dedicated, persistent Firefox profile.
+- Lets you sign in once and keeps that session between runs.
+- Waits for you to start the daily journey manually.
+- Reads each question and its rule.
+- Uses the OpenAI API to suggest three concise answers, prioritising plausible but less obvious choices.
+- Submits candidates automatically and detects the score screen.
+- Waits ten seconds for the score animation to settle, records the score, then advances.
+- Completes all seven questions and prints a journey summary.
+- Records candidate outcomes, scores and solving times in local CSV files.
 
 ## Setup (Windows PowerShell)
 
@@ -23,48 +37,49 @@ Copy-Item .env.example .env
 
 Add your OpenAI API key to `.env`. Never share or commit this file.
 
-If PowerShell blocks activation, run commands using the environment's Python directly:
+If PowerShell blocks activation, use the environment's Python directly:
+
 ```powershell
-# Install dependencies without activating the environment.
+# Install dependencies without activation.
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# Run the application without activating the environment.
+# Run without activating the environment.
 .\.venv\Scripts\python.exe main.py
 ```
 
 ## Run
 
 ```powershell
-# Start the Boreen test workflow.
+# Start the automated Boreen player.
 py main.py
 ```
 
-The program opens a dedicated, persistent Firefox profile in normal (non-private) mode. Sign in to Boreen in that window once; the profile retains its login between runs. It does not automatically start the quiz: start it manually in the browser.
+The script opens a dedicated Firefox profile in normal (non-private) mode. Sign in to Boreen in that window once; the profile retains its login between runs. Start the daily journey manually in the browser. The script then detects the questions and handles the rest of the journey automatically.
 
-For each of the seven questions, it:
-1. Reads the question and rule.
-2. Starts a timer when the question is read and requests three rarity-focused candidate answers.
-3. Submits candidates one at a time, stopping at an explicit rejection, page transition, or a 24-second safety deadline.
-4. Stops the solving timer when the score screen appears, waits ten seconds for the score to settle, then records the score.
-5. Automatically clicks the next-question button and repeats through all seven questions.
+## Statistics and data
 
-After question seven, it prints the final result and journey statistics, including individual scores, total, per-question average, solving times, and comparison with previous completed journeys.
+At the end of a completed journey, the terminal reports:
 
-## Important limitations
+- The score for each question (Q1–Q7).
+- Total journey score and average score per question.
+- Time from reading each question until the score screen appears.
+- Comparison against the average score of previously recorded journeys.
 
-- The dedicated Playwright Firefox profile is stored locally in `data/firefox-profile/` and is excluded from Git. It is separate from your everyday Firefox profile.
-- The 24-second limit is a conservative safety cutoff, not a reading of Boreen's actual countdown.
-- The score screen can appear after either an accepted answer or a timeout, so the recorded score does not by itself prove which candidate was accepted.
-- Popularity and validity confidence are AI estimates, not Boreen statistics.
-- The category is not yet extracted automatically.
-- If the page layout changes or an unexpected state appears, stop and inspect the browser rather than forcing the next action.
+Local data is stored in:
 
-## Data
+- `data/boreen_attempts.csv` — candidate submissions and outcomes.
+- `data/boreen_journeys.csv` — per-question scores, total scores and solving times.
+- `data/firefox-profile/` — persistent Firefox login session.
 
-Candidate outcomes are appended to `data/boreen_attempts.csv`. Completed journey scores and solving times are stored in `data/boreen_journeys.csv`. Both CSV files and the persistent Firefox profile are local and excluded from Git. Historical averages are calculated from completed journeys recorded by this version onwards.
+These files are excluded from Git.
 
-## Safety
+## Configuration and limitations
 
-The script never clicks the homepage start button. You start the journey manually. It then advances automatically after reading each score.
+- The solver currently requests three candidates per question.
+- The 24-second safety limit is a conservative cutoff, not a reading of Boreen's actual countdown.
+- The score screen can appear after either an accepted answer or a timeout; the score is recorded, but the accepted candidate is not always independently confirmed.
+- Popularity and validity confidence are AI estimates, not actual Boreen player statistics.
+- The script does not automatically click the homepage start button.
+- Changes to Boreen's website may require selector updates.
 
 Check Boreen's terms before using automated submissions on the live service.
