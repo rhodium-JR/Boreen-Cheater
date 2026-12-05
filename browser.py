@@ -27,6 +27,7 @@ CSV_PATH = DATA_DIR / "boreen_attempts.csv"
 # Keep a safety margin inside Boreen's 25-second question timer.
 QUESTION_LIMIT_SECONDS = 24
 RESPONSE_WAIT_SECONDS = 2
+SCORE_SCREEN_PAUSE_SECONDS = 5
 
 
 def read_current_question(page) -> dict[str, str]:
@@ -311,7 +312,10 @@ def run_journey_test() -> None:
                 button = page.locator(NEXT_SELECTOR)
                 button_text = button.inner_text().strip()
                 print(f"Score: {score_text or '[not detected]'}")
-                print(f"Automatically advancing: {button_text}")
+                print(f"Automatically advancing in {SCORE_SCREEN_PAUSE_SECONDS} seconds: {button_text}")
+
+                # Leave the score visible before advancing.
+                page.wait_for_timeout(SCORE_SCREEN_PAUSE_SECONDS * 1000)
 
                 # Click Next question or the final-result button.
                 button.click()
