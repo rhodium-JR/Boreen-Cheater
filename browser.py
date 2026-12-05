@@ -2,6 +2,7 @@
 
 import csv
 import time
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -152,14 +153,17 @@ def run_journey_test() -> None:
     """Run a manually started Boreen journey in isolated Firefox."""
     # Start Playwright's synchronous browser controller.
     with sync_playwright() as playwright:
-        # Launch a separate visible Firefox process.
-        browser = playwright.firefox.launch(headless=False)
+        # Create a temporary Firefox profile for this run.
+        with tempfile.TemporaryDirectory(prefix="boreen-private-") as profile_dir:
+            # Launch Firefox with private browsing enabled.
+            context = playwright.firefox.launch_persistent_context(
+                user_data_dir=profile_dir,
+                headless=False,
+                firefox_user_prefs={"browser.privatebrowsing.autostart": True},
+            )
 
-        # Create an isolated, temporary browser context.
-        context = browser.new_context()
-
-        # Open a clean tab in the isolated context.
-        page = context.new_page()
+            # Reuse the initial tab or create a new one.
+            page = context.pages[0] if context.pages else context.new_page()
 
         # Open Boreen without starting a journey.
         page.goto(BOREEN_URL, wait_until="domcontentloaded")
@@ -173,7 +177,7 @@ def run_journey_test() -> None:
         # Wait for the first question to become visible.
         if not wait_for_question(page):
             print("No question detected. Check the browser page and try again.")
-            browser.close()
+            context.close()
             return
 
         # Track the previous question to detect transitions.
