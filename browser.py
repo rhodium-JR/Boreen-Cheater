@@ -2,7 +2,8 @@
 
 import csv
 import time
-import tempfile
+import re
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -23,11 +24,13 @@ SCORE_SELECTOR = ".km-chip"
 BOREEN_URL = "https://boreen.co.uk/"
 DATA_DIR = Path("data")
 CSV_PATH = DATA_DIR / "boreen_attempts.csv"
+JOURNEYS_PATH = DATA_DIR / "boreen_journeys.csv"
+FIREFOX_PROFILE = DATA_DIR / "firefox-profile"
 
 # Keep a safety margin inside Boreen's 25-second question timer.
 QUESTION_LIMIT_SECONDS = 24
 RESPONSE_WAIT_SECONDS = 2
-SCORE_SCREEN_PAUSE_SECONDS = 5
+SCORE_SCREEN_PAUSE_SECONDS = 10
 
 
 def read_current_question(page) -> dict[str, str]:
@@ -150,186 +153,324 @@ def wait_for_result_screen(page, seconds: float) -> bool:
     return False
 
 
-def run_journey_test() -> None:
-    """Run a hands-off Boreen journey in isolated Firefox."""
-    # Start Playwright's synchronous browser controller.
-    with sync_playwright() as playwright:
-        # Create a temporary Firefox profile for this run.
-        with tempfile.TemporaryDirectory(prefix="boreen-private-") as profile_dir:
-            # Launch Firefox with private browsing enabled.
-            context = playwright.firefox.launch_persistent_context(
-                user_data_dir=profile_dir,
-                headless=False,
-                firefox_user_prefs={"browser.privatebrowsing.autostart": True},
+
+def score_value(score_text: str) -> int:
+    """Extract the numeric miles value from Boreen's score chip."""
+    # Find the first signed or unsigned integer in the score text.
+    match = re.search(r"-?\\d+", score_text)
+
+    # Return zero when no score number is visible.
+    return int(match.group()) if match else 0
+
+
+def save_journey_summary(
+    run_id: str,
+    question_scores: list[int],
+    question_times: list[float],
+) -> None:
+    """Save one completed journey for future historical comparisons."""
+    # Create the local data directory when needed.
+    DATA_DIR.mkdir(exist_ok=True)
+
+    # Define one row per completed journey.
+    fields = [
+        "run_id", "date",
+        "q1_score", "q2_score", "q3_score", "q4_score",
+        "q5_score", "q6_score", "q7_score",
+        "total_score", "average_score",
+        "q1_seconds", "q2_seconds", "q3_seconds", "q4_seconds",
+        "q5_seconds", "q6_seconds", "q7_seconds",
+    ]
+
+    # Calculate journey totals and averages.
+    total = sum(question_scores)
+    average = total / len(question_scores) if question_scores else 0
+
+    # Append the completed journey to the history file.
+    with JOURNEYS_PATH.open("a", newline="", encoding="utf-8") as file:
+        # Create a CSV writer using the journey columns.
+        writer = csv.DictWriter(file, fieldnames=fields)
+
+        # Add column headings when creating the file.
+        if file.tell() == 0:
+            writer.writeheader()
+
+        # Assemble the journey summary row.
+        row = {
+            "run_id": run_id,
+            "date": datetime.now().isoformat(timespec="seconds"),
+            "total_score": total,
+            "average_score": round(average, 2),
+        }
+
+        # Store individual question scores and elapsed times.
+        for index in range(7):
+            row[f"q{index + 1}_score"] = (
+                question_scores[index] if index < len(question_scores) else ""
+            )
+            row[f"q{index + 1}_seconds"] = (
+                round(question_times[index], 2) if index < len(question_times) else ""
             )
 
-            # Reuse the initial tab or create a new one.
-            page = context.pages[0] if context.pages else context.new_page()
+        # Write the completed journey.
+        writer.writerow(row)
 
-            # Open Boreen and wait for manual quiz start.
-            page.goto(BOREEN_URL, wait_until="domcontentloaded")
-            print(f"Opened: {page.title()}")
-            print("Start the journey in Firefox; the script will detect it.")
 
-            # Detect the first question without terminal interaction.
-            if not wait_for_question(page):
-                print("No question detected within five minutes.")
-                context.close()
-                return
+def print_journey_statistics(
+    question_scores: list[int],
+    question_times: list[float],
+) -> None:
+    """Print question scores, totals and historical comparison."""
+    # Calculate the current journey total and per-question average.
+    total = sum(question_scores)
+    average = total / len(question_scores) if question_scores else 0
 
-            # Track the previous question to detect transitions.
-            previous_question = ""
+    # Display each question's score and solving time.
+    print("\\n========== JOURNEY STATISTICS ==========")
+    for index in range(7):
+        score = question_scores[index] if index < len(question_scores) else 0
+        elapsed = question_times[index] if index < len(question_times) else 0
+        print(f"Q{index + 1}: {score} miles | {elapsed:.2f} seconds")
 
-            # Process the seven questions in order.
-            for question_number in range(1, 8):
-                # Wait for the next question after advancing.
-                if question_number > 1:
-                    if not wait_for_question(page, previous_question):
-                        print("Could not detect the next question; stopping.")
-                        break
+    # Display the current journey summary.
+    print(f"Total: {total} miles")
+    print(f"Average: {average:.2f} miles per question")
 
-                # Read the current question and its rule.
-                details = read_current_question(page)
-                question = details["question"]
-                rule = details["rule"]
-                previous_question = question
+    # Read previous completed journeys when available.
+    if not JOURNEYS_PATH.exists():
+        print("Historical average: not available yet (first recorded journey).")
+        return
 
-                # Start the safety clock for this question.
-                question_deadline = time.monotonic() + QUESTION_LIMIT_SECONDS
+    # Load previous journey totals, excluding the current run.
+    with JOURNEYS_PATH.open("r", newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
 
-                # Print progress without requiring terminal input.
-                print(f"\\n========== QUESTION {question_number}/7 ==========")
-                print(f"Question: {question}")
-                print(f"Rule: {rule or '[not detected]'}")
-                print("Generating three rarity-focused candidates...")
+    # Keep only valid historical totals.
+    historical_totals = []
+    for row in rows:
+        try:
+            historical_totals.append(int(row["total_score"]))
+        except (KeyError, TypeError, ValueError):
+            continue
 
-                # Request three ranked AI candidates.
-                candidates = generate_candidates(question, rule, count=3)
+    # Report the historical average and current difference.
+    if historical_totals:
+        historical_average = sum(historical_totals) / len(historical_totals)
+        difference = total - historical_average
+        print(
+            f"Historical average: {historical_average:.2f} miles "
+            f"across {len(historical_totals)} previous journeys"
+        )
+        print(f"Compared with history: {difference:+.2f} miles")
+    else:
+        print("Historical average: not available yet.")
 
-                # Print the candidate list for later review.
-                for index, candidate in enumerate(candidates, start=1):
-                    print(
-                        f"{index}. {candidate['answer']} "
-                        f"[{candidate['popularity']}; "
-                        f"confidence: {candidate['validity_confidence']}]"
-                    )
+def run_journey_test() -> None:
+    """Run a hands-off Boreen journey in a persistent Firefox profile."""
+    # Start Playwright's synchronous browser controller.
+    with sync_playwright() as playwright:
+        # Create the profile folder without deleting saved login data.
+        DATA_DIR.mkdir(exist_ok=True)
 
-                # Track the most recent submitted candidate.
-                last_candidate = ""
+        # Launch a normal persistent Firefox profile.
+        context = playwright.firefox.launch_persistent_context(
+            user_data_dir=str(FIREFOX_PROFILE),
+            headless=False,
+        )
 
-                # Try candidates until accepted or time expires.
-                for index, candidate in enumerate(candidates, start=1):
-                    # Stop submitting when the safety deadline is reached.
-                    if time.monotonic() >= question_deadline:
-                        print("Question timer safety limit reached.")
-                        break
+        # Reuse the initial tab or create a new one.
+        page = context.pages[0] if context.pages else context.new_page()
 
-                    # Read the candidate answer.
-                    answer = candidate["answer"].strip()
-                    last_candidate = answer
+        # Open Boreen and wait for manual quiz start.
+        page.goto(BOREEN_URL, wait_until="domcontentloaded")
+        print(f"Opened: {page.title()}")
+        print("Start the journey in Firefox; the script will detect it.")
+        print("This Firefox profile keeps its login between runs.")
 
-                    # Capture previous feedback to detect new rejection.
-                    old_feedback = ""
-                    feedback_locator = page.locator(FEEDBACK_SELECTOR)
-                    if feedback_locator.count() and feedback_locator.is_visible():
-                        old_feedback = feedback_locator.inner_text().strip()
+        # Detect the first question without terminal interaction.
+        if not wait_for_question(page):
+            print("No question detected within five minutes.")
+            context.close()
+            return
 
-                    # Fill and submit the candidate answer.
-                    page.locator(ANSWER_SELECTOR).fill(answer)
-                    page.locator(ANSWER_SELECTOR).press("Enter")
+        # Create an identifier for this journey.
+        run_id = str(uuid.uuid4())
 
-                    # Allow time for Boreen to process the answer.
-                    response_deadline = min(
-                        question_deadline,
-                        time.monotonic() + RESPONSE_WAIT_SECONDS,
-                    )
+        # Prepare per-question score and timing records.
+        question_scores = []
+        question_times = []
 
-                    # Watch for rejection or score-screen transition.
-                    outcome = "pending"
-                    while time.monotonic() < response_deadline:
-                        # Check for a new rejection message.
-                        feedback = page.locator(FEEDBACK_SELECTOR)
-                        if feedback.count() and feedback.is_visible():
-                            feedback_text = feedback.inner_text().strip()
-                            if feedback_text and feedback_text != old_feedback:
-                                outcome = "rejected"
-                                break
+        # Track the previous question to detect transitions.
+        previous_question = ""
 
-                        # Detect the score screen.
-                        next_button = page.locator(NEXT_SELECTOR)
-                        if next_button.count() and next_button.is_visible():
-                            outcome = "checkpoint"
-                            break
-
-                        # Detect a hidden or removed question prompt.
-                        prompt = page.locator(QUESTION_SELECTOR)
-                        if not prompt.count() or not prompt.is_visible():
-                            outcome = "checkpoint"
-                            break
-
-                        # Briefly wait before checking again.
-                        page.wait_for_timeout(100)
-
-                    # Record rejected candidates for later analysis.
-                    if outcome == "rejected":
-                        message = page.locator(FEEDBACK_SELECTOR).inner_text().strip()
-                        print(f"Rejected {index}/3: {answer} — {message}")
-                        save_attempt(
-                            question_number, question, rule, answer, "rejected"
-                        )
-                        continue
-
-                    # Stop candidate submission when the page advances.
-                    if outcome == "checkpoint":
-                        print(f"Page transitioned after: {answer}")
-                        break
-
-                    # Avoid duplicate submissions when the response is unclear.
-                    print(f"No clear response after submitting: {answer}")
+        # Process the seven questions in order.
+        for question_number in range(1, 8):
+            # Wait for the next question after advancing.
+            if question_number > 1:
+                if not wait_for_question(page, previous_question):
+                    print("Could not detect the next question; stopping.")
                     break
 
-                # Wait for the score screen, including timer expiry.
+            # Read the current question and start its timer.
+            details = read_current_question(page)
+            question = details["question"]
+            rule = details["rule"]
+            previous_question = question
+            question_started = time.monotonic()
+            question_deadline = question_started + QUESTION_LIMIT_SECONDS
+
+            # Print progress without requiring terminal input.
+            print(f"\\n========== QUESTION {question_number}/7 ==========")
+            print(f"Question: {question}")
+            print(f"Rule: {rule or '[not detected]'}")
+            print("Generating three rarity-focused candidates...")
+
+            # Request three ranked AI candidates.
+            candidates = generate_candidates(question, rule, count=3)
+
+            # Print the candidate list for later review.
+            for index, candidate in enumerate(candidates, start=1):
+                print(
+                    f"{index}. {candidate['answer']} "
+                    f"[{candidate['popularity']}; "
+                    f"confidence: {candidate['validity_confidence']}]"
+                )
+
+            # Track the last candidate and detected result.
+            last_candidate = ""
+            result_found = False
+
+            # Try candidates until accepted or time expires.
+            for index, candidate in enumerate(candidates, start=1):
+                # Stop submitting when the safety deadline is reached.
+                if time.monotonic() >= question_deadline:
+                    print("Question timer safety limit reached.")
+                    break
+
+                # Read the candidate answer.
+                answer = candidate["answer"].strip()
+                last_candidate = answer
+
+                # Capture previous feedback to detect new rejection.
+                old_feedback = ""
+                feedback_locator = page.locator(FEEDBACK_SELECTOR)
+                if feedback_locator.count() and feedback_locator.is_visible():
+                    old_feedback = feedback_locator.inner_text().strip()
+
+                # Fill and submit the candidate answer.
+                page.locator(ANSWER_SELECTOR).fill(answer)
+                page.locator(ANSWER_SELECTOR).press("Enter")
+
+                # Allow time for Boreen to process the answer.
+                response_deadline = min(
+                    question_deadline,
+                    time.monotonic() + RESPONSE_WAIT_SECONDS,
+                )
+
+                # Watch for rejection or score-screen transition.
+                outcome = "pending"
+                while time.monotonic() < response_deadline:
+                    # Check for a new rejection message.
+                    feedback = page.locator(FEEDBACK_SELECTOR)
+                    if feedback.count() and feedback.is_visible():
+                        feedback_text = feedback.inner_text().strip()
+                        if feedback_text and feedback_text != old_feedback:
+                            outcome = "rejected"
+                            break
+
+                    # Detect the score screen.
+                    next_button = page.locator(NEXT_SELECTOR)
+                    if next_button.count() and next_button.is_visible():
+                        outcome = "checkpoint"
+                        break
+
+                    # Detect a hidden or removed question prompt.
+                    prompt = page.locator(QUESTION_SELECTOR)
+                    if not prompt.count() or not prompt.is_visible():
+                        outcome = "checkpoint"
+                        break
+
+                    # Briefly wait before checking again.
+                    page.wait_for_timeout(100)
+
+                # Record rejected candidates for later analysis.
+                if outcome == "rejected":
+                    message = page.locator(FEEDBACK_SELECTOR).inner_text().strip()
+                    print(f"Rejected {index}/3: {answer} — {message}")
+                    save_attempt(
+                        question_number, question, rule, answer, "rejected"
+                    )
+                    continue
+
+                # Stop candidate submission when the page advances.
+                if outcome == "checkpoint":
+                    print(f"Page transitioned after: {answer}")
+                    result_found = True
+                    break
+
+                # Avoid duplicate submissions when the response is unclear.
+                print(f"No clear response after submitting: {answer}")
+                break
+
+            # Wait for the score screen, including timer expiry.
+            if not result_found:
                 remaining = max(0, question_deadline - time.monotonic())
                 result_found = wait_for_result_screen(page, remaining + 8)
 
-                # Stop safely if the score screen never appears.
-                if not result_found:
-                    print("Score screen was not detected; stopping automation.")
-                    break
+            # Stop safely if the score screen never appears.
+            if not result_found:
+                print("Score screen was not detected; stopping automation.")
+                break
 
-                # Record the final submitted candidate as unconfirmed.
-                score_text = visible_score(page)
-                save_attempt(
-                    question_number,
-                    question,
-                    rule,
-                    last_candidate,
-                    "result_unconfirmed",
-                    score_text,
-                )
+            # Stop the solving timer when the result screen first appears.
+            elapsed = time.monotonic() - question_started
+            question_times.append(elapsed)
 
-                # Print score details without interrupting the browser.
-                button = page.locator(NEXT_SELECTOR)
-                button_text = button.inner_text().strip()
-                print(f"Score: {score_text or '[not detected]'}")
-                print(f"Automatically advancing in {SCORE_SCREEN_PAUSE_SECONDS} seconds: {button_text}")
+            # Record the answer timing for later analysis.
+            print(f"Time to result: {elapsed:.2f} seconds")
 
-                # Leave the score visible before advancing.
-                page.wait_for_timeout(SCORE_SCREEN_PAUSE_SECONDS * 1000)
+            # Leave the score screen visible for its full update period.
+            print(f"Waiting {SCORE_SCREEN_PAUSE_SECONDS} seconds for score update...")
+            page.wait_for_timeout(SCORE_SCREEN_PAUSE_SECONDS * 1000)
 
-                # Click Next question or the final-result button.
-                button.click()
+            # Read the final score after its animation settles.
+            score_text = visible_score(page)
+            score_miles = score_value(score_text)
+            question_scores.append(score_miles)
 
-                # Show the final journey result after question seven.
-                if question_number == 7:
-                    # Wait for the final result page to render.
-                    page.wait_for_timeout(1500)
-                    print("\\n========== FINAL JOURNEY RESULT ==========")
-                    print(page.locator("body").inner_text())
+            # Store the observed score and elapsed time.
+            save_attempt(
+                question_number,
+                question,
+                rule,
+                last_candidate,
+                "result_unconfirmed",
+                score_text,
+            )
 
-                    # Leave the final result visible briefly.
-                    page.wait_for_timeout(15000)
-                    break
+            # Print the settled score before advancing.
+            button = page.locator(NEXT_SELECTOR)
+            button_text = button.inner_text().strip()
+            print(f"Q{question_number} score: {score_text or '[not detected]'}")
+            print(f"Automatically advancing: {button_text}")
 
-            # Close the isolated browser session.
-            context.close()
+            # Click Next question or the final-result button.
+            button.click()
+
+            # Show the final journey result after question seven.
+            if question_number == 7:
+                # Wait for the final result page to render.
+                page.wait_for_timeout(1500)
+                print("\\n========== FINAL JOURNEY RESULT ==========")
+                print(page.locator("body").inner_text())
+
+                # Save the completed journey and print its statistics.
+                save_journey_summary(run_id, question_scores, question_times)
+                print_journey_statistics(question_scores, question_times)
+
+                # Leave the final result visible briefly.
+                page.wait_for_timeout(15000)
+                break
+
+        # Close Firefox while retaining its persistent profile.
+        context.close()
