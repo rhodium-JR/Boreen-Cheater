@@ -228,6 +228,12 @@ def run_journey_test() -> None:
                 answer = candidate["answer"].strip()
                 last_candidate = answer
 
+                # Capture old feedback to avoid stale rejections.
+                old_feedback = ""
+                feedback_locator = page.locator(FEEDBACK_SELECTOR)
+                if feedback_locator.count() and feedback_locator.is_visible():
+                    old_feedback = feedback_locator.inner_text().strip()
+
                 # Fill the answer box with the candidate.
                 page.locator(ANSWER_SELECTOR).fill(answer)
 
@@ -246,8 +252,11 @@ def run_journey_test() -> None:
                     # Check for Boreen's explicit rejection message.
                     feedback = page.locator(FEEDBACK_SELECTOR)
                     if feedback.count() and feedback.is_visible():
-                        outcome = "rejected"
-                        break
+                        # Ignore feedback left over from the previous guess.
+                        feedback_text = feedback.inner_text().strip()
+                        if feedback_text and feedback_text != old_feedback:
+                            outcome = "rejected"
+                            break
 
                     # Check whether the score screen has appeared.
                     next_button = page.locator(NEXT_SELECTOR)
