@@ -165,203 +165,203 @@ def run_journey_test() -> None:
             # Reuse the initial tab or create a new one.
             page = context.pages[0] if context.pages else context.new_page()
 
-        # Open Boreen without starting a journey.
-        page.goto(BOREEN_URL, wait_until="domcontentloaded")
+            # Open Boreen without starting a journey.
+            page.goto(BOREEN_URL, wait_until="domcontentloaded")
 
-        # Print the page title for confirmation.
-        print(f"Opened: {page.title()}")
+            # Print the page title for confirmation.
+            print(f"Opened: {page.title()}")
 
-        # Wait for the user to start today's quiz manually.
-        input("\nStart the quiz manually in Firefox, then press Enter here.")
+            # Wait for the user to start today's quiz manually.
+            input("\nStart the quiz manually in Firefox, then press Enter here.")
 
-        # Wait for the first question to become visible.
-        if not wait_for_question(page):
-            print("No question detected. Check the browser page and try again.")
-            context.close()
-            return
+            # Wait for the first question to become visible.
+            if not wait_for_question(page):
+                print("No question detected. Check the browser page and try again.")
+                context.close()
+                return
 
-        # Track the previous question to detect transitions.
-        previous_question = ""
+            # Track the previous question to detect transitions.
+            previous_question = ""
 
-        # Process the seven questions in order.
-        for question_number in range(1, 8):
-            # Wait for the next question when required.
-            if question_number > 1:
-                if not wait_for_question(page, previous_question):
-                    print("Could not detect the next question.")
-                    input("Inspect Firefox, then press Enter to stop...")
-                    break
+            # Process the seven questions in order.
+            for question_number in range(1, 8):
+                # Wait for the next question when required.
+                if question_number > 1:
+                    if not wait_for_question(page, previous_question):
+                        print("Could not detect the next question.")
+                        input("Inspect Firefox, then press Enter to stop...")
+                        break
 
-            # Read the current question and its rule.
-            details = read_current_question(page)
-            question = details["question"]
-            rule = details["rule"]
-            previous_question = question
+                # Read the current question and its rule.
+                details = read_current_question(page)
+                question = details["question"]
+                rule = details["rule"]
+                previous_question = question
 
-            # Start the 24-second safety clock immediately.
-            question_deadline = time.monotonic() + QUESTION_LIMIT_SECONDS
+                # Start the 24-second safety clock immediately.
+                question_deadline = time.monotonic() + QUESTION_LIMIT_SECONDS
 
-            # Display the question before requesting suggestions.
-            print(f"\n========== QUESTION {question_number}/7 ==========")
-            print(f"Question: {question}")
-            print(f"Rule: {rule or '[not detected]'}")
+                # Display the question before requesting suggestions.
+                print(f"\n========== QUESTION {question_number}/7 ==========")
+                print(f"Question: {question}")
+                print(f"Rule: {rule or '[not detected]'}")
 
-            # Generate ten ranked AI candidates.
-            print("\nGenerating ten candidate answers...")
-            candidates = generate_candidates(question, rule, count=10)
+                # Generate ten ranked AI candidates.
+                print("\nGenerating ten candidate answers...")
+                candidates = generate_candidates(question, rule, count=10)
 
-            # Display the ranked candidates for transparency.
-            for index, candidate in enumerate(candidates, start=1):
-                print(
-                    f"{index:2}. {candidate['answer']} "
-                    f"[popularity: {candidate['popularity']}; "
-                    f"confidence: {candidate['validity_confidence']}]"
-                )
+                # Display the ranked candidates for transparency.
+                for index, candidate in enumerate(candidates, start=1):
+                    print(
+                        f"{index:2}. {candidate['answer']} "
+                        f"[popularity: {candidate['popularity']}; "
+                        f"confidence: {candidate['validity_confidence']}]"
+                    )
 
-            # Track the most recent candidate submitted.
-            last_candidate = ""
+                # Track the most recent candidate submitted.
+                last_candidate = ""
 
-            # Submit candidates until rejection, transition or timeout.
-            for index, candidate in enumerate(candidates, start=1):
-                # Stop submitting when the safety deadline is reached.
-                if time.monotonic() >= question_deadline:
-                    print("Question timer safety limit reached.")
-                    break
+                # Submit candidates until rejection, transition or timeout.
+                for index, candidate in enumerate(candidates, start=1):
+                    # Stop submitting when the safety deadline is reached.
+                    if time.monotonic() >= question_deadline:
+                        print("Question timer safety limit reached.")
+                        break
 
-                # Read the candidate answer.
-                answer = candidate["answer"].strip()
-                last_candidate = answer
+                    # Read the candidate answer.
+                    answer = candidate["answer"].strip()
+                    last_candidate = answer
 
-                # Capture old feedback to avoid stale rejections.
-                old_feedback = ""
-                feedback_locator = page.locator(FEEDBACK_SELECTOR)
-                if feedback_locator.count() and feedback_locator.is_visible():
-                    old_feedback = feedback_locator.inner_text().strip()
+                    # Capture old feedback to avoid stale rejections.
+                    old_feedback = ""
+                    feedback_locator = page.locator(FEEDBACK_SELECTOR)
+                    if feedback_locator.count() and feedback_locator.is_visible():
+                        old_feedback = feedback_locator.inner_text().strip()
 
-                # Fill the answer box with the candidate.
-                page.locator(ANSWER_SELECTOR).fill(answer)
+                    # Fill the answer box with the candidate.
+                    page.locator(ANSWER_SELECTOR).fill(answer)
 
-                # Submit the answer using the Enter key.
-                page.locator(ANSWER_SELECTOR).press("Enter")
+                    # Submit the answer using the Enter key.
+                    page.locator(ANSWER_SELECTOR).press("Enter")
 
-                # Wait briefly for rejection or score-screen transition.
-                response_deadline = min(
-                    question_deadline,
-                    time.monotonic() + RESPONSE_WAIT_SECONDS,
-                )
+                    # Wait briefly for rejection or score-screen transition.
+                    response_deadline = min(
+                        question_deadline,
+                        time.monotonic() + RESPONSE_WAIT_SECONDS,
+                    )
 
-                # Watch for the rejection message or result button.
-                outcome = "pending"
-                while time.monotonic() < response_deadline:
-                    # Check for Boreen's explicit rejection message.
-                    feedback = page.locator(FEEDBACK_SELECTOR)
-                    if feedback.count() and feedback.is_visible():
-                        # Ignore feedback left over from the previous guess.
-                        feedback_text = feedback.inner_text().strip()
-                        if feedback_text and feedback_text != old_feedback:
-                            outcome = "rejected"
+                    # Watch for the rejection message or result button.
+                    outcome = "pending"
+                    while time.monotonic() < response_deadline:
+                        # Check for Boreen's explicit rejection message.
+                        feedback = page.locator(FEEDBACK_SELECTOR)
+                        if feedback.count() and feedback.is_visible():
+                            # Ignore feedback left over from the previous guess.
+                            feedback_text = feedback.inner_text().strip()
+                            if feedback_text and feedback_text != old_feedback:
+                                outcome = "rejected"
+                                break
+
+                        # Check whether the score screen has appeared.
+                        next_button = page.locator(NEXT_SELECTOR)
+                        if next_button.count() and next_button.is_visible():
+                            outcome = "checkpoint"
                             break
 
-                    # Check whether the score screen has appeared.
-                    next_button = page.locator(NEXT_SELECTOR)
-                    if next_button.count() and next_button.is_visible():
-                        outcome = "checkpoint"
+                        # Check whether the question has changed.
+                        prompt = page.locator(QUESTION_SELECTOR)
+                        if not prompt.count() or not prompt.is_visible():
+                            outcome = "checkpoint"
+                            break
+
+                        # Briefly wait before checking again.
+                        page.wait_for_timeout(100)
+
+                    # Record and report an explicit rejection.
+                    if outcome == "rejected":
+                        message = page.locator(FEEDBACK_SELECTOR).inner_text().strip()
+                        print(f"Rejected {index}/10: {answer} — {message}")
+                        save_attempt(
+                            question_number, question, rule, answer, "rejected"
+                        )
+                        continue
+
+                    # Pause candidate submission when the page transitions.
+                    if outcome == "checkpoint":
+                        print(f"Page transitioned after: {answer}")
                         break
 
-                    # Check whether the question has changed.
-                    prompt = page.locator(QUESTION_SELECTOR)
-                    if not prompt.count() or not prompt.is_visible():
-                        outcome = "checkpoint"
-                        break
-
-                    # Briefly wait before checking again.
-                    page.wait_for_timeout(100)
-
-                # Record and report an explicit rejection.
-                if outcome == "rejected":
-                    message = page.locator(FEEDBACK_SELECTOR).inner_text().strip()
-                    print(f"Rejected {index}/10: {answer} — {message}")
-                    save_attempt(
-                        question_number, question, rule, answer, "rejected"
-                    )
-                    continue
-
-                # Pause candidate submission when the page transitions.
-                if outcome == "checkpoint":
-                    print(f"Page transitioned after: {answer}")
+                    # Avoid rapid duplicate submissions when the response is unclear.
+                    print(f"No clear response after submitting: {answer}")
                     break
 
-                # Avoid rapid duplicate submissions when the response is unclear.
-                print(f"No clear response after submitting: {answer}")
-                break
+                # Wait for the score screen after the question ends.
+                remaining = max(0, question_deadline - time.monotonic())
+                result_found = wait_for_result_screen(page, remaining + 8)
 
-            # Wait for the score screen after the question ends.
-            remaining = max(0, question_deadline - time.monotonic())
-            result_found = wait_for_result_screen(page, remaining + 8)
+                # Pause indefinitely for human inspection at the checkpoint.
+                print("\n========== SCORE SCREEN ==========")
+                print(f"Visible score: {visible_score(page) or '[not detected]'}")
+                if result_found:
+                    button_text = page.locator(NEXT_SELECTOR).inner_text().strip()
+                    print(f"Next button: {button_text}")
+                else:
+                    button_text = ""
+                    print("Score button not detected; inspect the browser manually.")
 
-            # Pause indefinitely for human inspection at the checkpoint.
-            print("\n========== SCORE SCREEN ==========")
-            print(f"Visible score: {visible_score(page) or '[not detected]'}")
-            if result_found:
-                button_text = page.locator(NEXT_SELECTOR).inner_text().strip()
-                print(f"Next button: {button_text}")
-            else:
-                button_text = ""
-                print("Score button not detected; inspect the browser manually.")
+                # Ask the user to classify the outcome manually.
+                accepted = input(
+                    "Was the last submitted answer accepted? "
+                    "[y]es / [n]o / [t]imeout / [u]nknown: "
+                ).strip().lower()
 
-            # Ask the user to classify the outcome manually.
-            accepted = input(
-                "Was the last submitted answer accepted? "
-                "[y]es / [n]o / [t]imeout / [u]nknown: "
-            ).strip().lower()
+                # Store the manually confirmed outcome.
+                if accepted == "y":
+                    save_attempt(
+                        question_number,
+                        question,
+                        rule,
+                        last_candidate,
+                        "accepted",
+                        visible_score(page),
+                    )
+                elif accepted == "t":
+                    save_attempt(
+                        question_number, question, rule, "", "timeout", visible_score(page)
+                    )
+                else:
+                    save_attempt(
+                        question_number,
+                        question,
+                        rule,
+                        last_candidate,
+                        "manual_review",
+                        visible_score(page),
+                    )
 
-            # Store the manually confirmed outcome.
-            if accepted == "y":
-                save_attempt(
-                    question_number,
-                    question,
-                    rule,
-                    last_candidate,
-                    "accepted",
-                    visible_score(page),
-                )
-            elif accepted == "t":
-                save_attempt(
-                    question_number, question, rule, "", "timeout", visible_score(page)
-                )
-            else:
-                save_attempt(
-                    question_number,
-                    question,
-                    rule,
-                    last_candidate,
-                    "manual_review",
-                    visible_score(page),
-                )
+                # Stop if the score screen button is missing.
+                if not result_found:
+                    input("Resolve the page manually, then press Enter to stop...")
+                    break
 
-            # Stop if the score screen button is missing.
-            if not result_found:
-                input("Resolve the page manually, then press Enter to stop...")
-                break
+                # Require confirmation before advancing the journey.
+                input(f"Press Enter to click '{button_text}' and continue...")
 
-            # Require confirmation before advancing the journey.
-            input(f"Press Enter to click '{button_text}' and continue...")
+                # Click the visible next or final-result button.
+                page.locator(NEXT_SELECTOR).click()
 
-            # Click the visible next or final-result button.
-            page.locator(NEXT_SELECTOR).click()
+                # Handle the final result screen after question seven.
+                if question_number == 7:
+                    # Wait for the final journey result to render.
+                    page.wait_for_timeout(1000)
 
-            # Handle the final result screen after question seven.
-            if question_number == 7:
-                # Wait for the final journey result to render.
-                page.wait_for_timeout(1000)
+                    # Print visible page text for final-result inspection.
+                    print("\n========== FINAL JOURNEY RESULT ==========")
+                    print(page.locator("body").inner_text())
 
-                # Print visible page text for final-result inspection.
-                print("\n========== FINAL JOURNEY RESULT ==========")
-                print(page.locator("body").inner_text())
+                    # Save a final manual confirmation checkpoint.
+                    input("\nJourney complete. Press Enter to close Firefox...")
+                    break
 
-                # Save a final manual confirmation checkpoint.
-                input("\nJourney complete. Press Enter to close Firefox...")
-                break
-
-        # Close the isolated browser session.
-        browser.close()
+            # Close the isolated browser session.
+            context.close()
