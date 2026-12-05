@@ -168,7 +168,7 @@ def run_journey_test() -> None:
         print(f"Opened: {page.title()}")
 
         # Wait for the user to start today's quiz manually.
-        input("\\nStart the quiz manually in Firefox, then press Enter here.")
+        input("\nStart the quiz manually in Firefox, then press Enter here.")
 
         # Wait for the first question to become visible.
         if not wait_for_question(page):
@@ -198,12 +198,12 @@ def run_journey_test() -> None:
             question_deadline = time.monotonic() + QUESTION_LIMIT_SECONDS
 
             # Display the question before requesting suggestions.
-            print(f"\\n========== QUESTION {question_number}/7 ==========")
+            print(f"\n========== QUESTION {question_number}/7 ==========")
             print(f"Question: {question}")
             print(f"Rule: {rule or '[not detected]'}")
 
             # Generate ten ranked AI candidates.
-            print("\\nGenerating ten candidate answers...")
+            print("\nGenerating ten candidate answers...")
             candidates = generate_candidates(question, rule, count=10)
 
             # Display the ranked candidates for transparency.
@@ -287,7 +287,7 @@ def run_journey_test() -> None:
             result_found = wait_for_result_screen(page, remaining + 8)
 
             # Pause indefinitely for human inspection at the checkpoint.
-            print("\\n========== SCORE SCREEN ==========")
+            print("\n========== SCORE SCREEN ==========")
             print(f"Visible score: {visible_score(page) or '[not detected]'}")
             if result_found:
                 button_text = page.locator(NEXT_SELECTOR).inner_text().strip()
@@ -343,11 +343,11 @@ def run_journey_test() -> None:
                 page.wait_for_timeout(1000)
 
                 # Print visible page text for final-result inspection.
-                print("\\n========== FINAL JOURNEY RESULT ==========")
+                print("\n========== FINAL JOURNEY RESULT ==========")
                 print(page.locator("body").inner_text())
 
                 # Save a final manual confirmation checkpoint.
-                input("\\nJourney complete. Press Enter to close Firefox...")
+                input("\nJourney complete. Press Enter to close Firefox...")
                 break
 
         # Close the isolated browser session.
