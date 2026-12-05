@@ -219,6 +219,7 @@ def save_journey_summary(
 def print_journey_statistics(
     question_scores: list[int],
     question_times: list[float],
+    current_run_id: str,
 ) -> None:
     """Print question scores, totals and historical comparison."""
     # Calculate the current journey total and per-question average.
@@ -249,7 +250,8 @@ def print_journey_statistics(
     historical_totals = []
     for row in rows:
         try:
-            historical_totals.append(int(row["total_score"]))
+            if row.get("run_id") != current_run_id:
+                historical_totals.append(int(row["total_score"]))
         except (KeyError, TypeError, ValueError):
             continue
 
@@ -466,7 +468,7 @@ def run_journey_test() -> None:
 
                 # Save the completed journey and print its statistics.
                 save_journey_summary(run_id, question_scores, question_times)
-                print_journey_statistics(question_scores, question_times)
+                print_journey_statistics(question_scores, question_times, run_id)
 
                 # Leave the final result visible briefly.
                 page.wait_for_timeout(15000)
