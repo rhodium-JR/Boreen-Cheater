@@ -27,7 +27,7 @@ def generate_candidates(
     question: str,
     rule: str,
     category: str = "",
-    count: int = 10,
+    count: int = 3,
 ) -> list[dict[str, str]]:
     """Generate ranked, plausible answers with estimated popularity."""
     # Create the OpenAI client.
@@ -45,7 +45,9 @@ Rule: {rule or "No additional rule supplied"}
 
 Ranking objective:
 - Rank the best candidates first.
-- Prefer answers that are valid, specific and less obvious.
+- Put the least obvious plausible answer first.
+- Prefer specific answers that are likely valid.
+- Avoid common, obvious answers unless they are the only credible options.
 - Avoid answers that are obscure merely for the sake of obscurity.
 - Do not invent words, facts, menu items or entities.
 - Avoid synonyms and near-duplicates.
@@ -66,8 +68,8 @@ Return only valid JSON with this exact structure:
 }}
 
 Popularity is an estimate of how commonly players might submit the answer,
-not a measured Boreen statistic. Order candidates from best overall choice
-to safest fallback. Keep each answer short and suitable for a text box.
+not a measured Boreen statistic. Order candidates from the best balance of rarity and validity
+to the safest fallback. Keep each answer and reason very short.
 """
 
     # Request a JSON-formatted candidate list.
