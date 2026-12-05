@@ -1,10 +1,11 @@
 """Boreen Cheater application entry point."""
 
+from browser import test_firefox_connection
+
 
 def main() -> None:
-    """Run the application."""
-    print("Boreen Cheater project is ready.")
-    print("Browser automation and AI solving are the next steps.")
+    """Run the Firefox connection test."""
+    test_firefox_connection()
 
 
 if __name__ == "__main__":
