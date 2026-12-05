@@ -1,5 +1,6 @@
-"""OpenAI-powered Boreen answer generation."""
+"""OpenAI-powered candidate generation for Boreen."""
 
+import json
 import os
 
 from dotenv import load_dotenv
@@ -8,27 +9,89 @@ from openai import OpenAI
 
 def get_client() -> OpenAI:
     """Create an OpenAI client using the local environment key."""
+    # Load private settings from the local .env file.
     load_dotenv()
+
+    # Read the API key without exposing it.
     api_key = os.getenv("OPENAI_API_KEY")
+
+    # Stop clearly when the key is missing.
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is missing. Add it to your .env file.")
+
+    # Return an authenticated OpenAI client.
     return OpenAI(api_key=api_key)
 
 
-def suggest_answer(question: str, rule: str, category: str = "") -> str:
-    """Return one plausible, less-common answer for a Boreen question."""
+def generate_candidates(
+    question: str,
+    rule: str,
+    category: str = "",
+    count: int = 10,
+) -> list[dict[str, str]]:
+    """Generate ranked, plausible answers with estimated popularity."""
+    # Create the OpenAI client.
     client = get_client()
-    prompt = (
-        "You are helping with a Boreen general-knowledge word game. "
-        "Suggest one plausible, specific answer that obeys the supplied rule. "
-        "Prefer a less-obvious answer, but do not invent facts or claim certainty. "
-        "Return only the answer text.\n\n"
-        f"Category: {category or 'Not supplied'}\n"
-        f"Question: {question}\n"
-        f"Rule: {rule}"
-    )
+
+    # Explain the game and candidate-ranking objective.
+    prompt = f"""
+You are generating candidate answers for Boreen, a UK daily trivia game.
+
+Generate exactly {count} distinct answer candidates for this question.
+
+Category: {category or "Not supplied"}
+Question: {question}
+Rule: {rule or "No additional rule supplied"}
+
+Ranking objective:
+- Rank the best candidates first.
+- Prefer answers that are valid, specific and less obvious.
+- Avoid answers that are obscure merely for the sake of obscurity.
+- Do not invent words, facts, menu items or entities.
+- Avoid synonyms and near-duplicates.
+- Consider whether a typical UK player might think of the answer.
+- Boreen's accepted-answer list and actual popularity data are unknown.
+- Do not claim that any answer is accepted or truly rare.
+
+Return only valid JSON with this exact structure:
+{{
+  "candidates": [
+    {{
+      "answer": "Candidate answer",
+      "reason": "Why it fits the question and rule",
+      "popularity": "low, medium, or high",
+      "validity_confidence": "low, medium, or high"
+    }}
+  ]
+}}
+
+Popularity is an estimate of how commonly players might submit the answer,
+not a measured Boreen statistic. Order candidates from best overall choice
+to safest fallback. Keep each answer short and suitable for a text box.
+"""
+
+    # Request a JSON-formatted candidate list.
     response = client.responses.create(
         model="gpt-5-mini",
         input=prompt,
     )
-    return response.output_text.strip()
+
+    # Parse the model's structured text response.
+    try:
+        result = json.loads(response.output_text)
+    except json.JSONDecodeError as error:
+        raise RuntimeError(
+            "The AI response was not valid JSON. Please try again."
+        ) from error
+
+    # Extract the candidate list.
+    candidates = result.get("candidates", [])
+
+    # Validate the number of returned candidates.
+    if len(candidates) != count:
+        raise RuntimeError(
+            f"Expected {count} candidates but received {len(candidates)}."
+        )
+
+    # Return the ranked candidates.
+    return candidates
