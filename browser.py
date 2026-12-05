@@ -206,9 +206,9 @@ def run_journey_test() -> None:
                 print(f"Question: {question}")
                 print(f"Rule: {rule or '[not detected]'}")
 
-                # Generate ten ranked AI candidates.
-                print("\nGenerating ten candidate answers...")
-                candidates = generate_candidates(question, rule, count=10)
+                # Generate three ranked AI candidates.
+                print("\nGenerating three rarity-focused candidates...")
+                candidates = generate_candidates(question, rule, count=3)
 
                 # Display the ranked candidates for transparency.
                 for index, candidate in enumerate(candidates, start=1):
@@ -280,7 +280,7 @@ def run_journey_test() -> None:
                     # Record and report an explicit rejection.
                     if outcome == "rejected":
                         message = page.locator(FEEDBACK_SELECTOR).inner_text().strip()
-                        print(f"Rejected {index}/10: {answer} — {message}")
+                        print(f"Rejected {index}/3: {answer} — {message}")
                         save_attempt(
                             question_number, question, rule, answer, "rejected"
                         )
