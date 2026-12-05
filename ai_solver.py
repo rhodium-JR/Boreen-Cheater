@@ -52,6 +52,10 @@ Ranking objective:
 - Do not invent words, facts, menu items or entities.
 - Avoid synonyms and near-duplicates.
 - Consider whether a typical UK player might think of the answer.
+- The answer field must contain only the exact answer to type into Boreen.
+- Never add explanations, evidence, labels, prefixes or category descriptions.
+- Never add parentheses, brackets, quotation marks or clarifying text.
+- For a place question, return only the place name, e.g. 'Colchester'.
 - Boreen's accepted-answer list and actual popularity data are unknown.
 - Do not claim that any answer is accepted or truly rare.
 
@@ -59,7 +63,7 @@ Return only valid JSON with this exact structure:
 {{
   "candidates": [
     {{
-      "answer": "Candidate answer",
+      "answer": "Exact answer only, with no explanation or brackets",
       "reason": "Why it fits the question and rule",
       "popularity": "low, medium, or high",
       "validity_confidence": "low, medium, or high"
