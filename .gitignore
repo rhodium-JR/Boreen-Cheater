@@ -19,3 +19,8 @@ data/firefox-profile/
 .idea/
 .DS_Store
 Thumbs.db
+/data/firefox-profiles/ireland
+/data/firefox-profiles/scotland
+/data/firefox-profiles/usa
+/data/firefox-profiles/wales/cache2
+/data/firefox-profiles/wales
