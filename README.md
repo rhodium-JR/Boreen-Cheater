@@ -1,29 +1,39 @@
 # Boreen Cheater
 
-An automated script to play (cheat at) Boreen. It uses the OpenAI API to generate three plausible, less-obvious answers for each daily question, submits them through Playwright, advances through the journey, and records scores and timings.
+An automated Python player for Boreen. It uses the OpenAI API to generate three concise, rarity-focused answers for each question, submits them through Playwright, advances through the journey, and records scores and timings.
 
-This is a personal automation project for experimenting with AI-assisted answers and analysing Boreen results.
+## Regional editions
+
+| Script | Edition |
+|---|---|
+| UK.py or main.py | England |
+| Wales.py | Wales |
+| Scot.py | Scotland |
+| Ireland.py | Ireland |
+| USA.py | USA |
+| test.py | Choose any edition in a temporary private session |
+
+Each regional launcher uses its own persistent Firefox profile, so logins are kept separate. The test launcher uses a temporary private context that is discarded when Firefox closes.
 
 ## What it does
 
-- Opens Boreen in a dedicated, persistent Firefox profile.
-- Lets you sign in once and keeps that session between runs.
-- Waits for you to start the daily journey manually.
+- Opens the selected Boreen edition.
+- Waits for you to start the journey manually.
 - Reads each question and its rule.
-- Uses the OpenAI API to suggest three concise answers, prioritising plausible but less obvious choices.
-- Submits candidates automatically and detects the score screen.
-- Waits ten seconds for the score animation to settle, records the score, then advances.
+- Uses a regional prompt to brainstorm a wider pool of possible answers internally.
+- Ranks three concise candidates, prioritising likely validity and lower popularity.
+- Submits candidates and tries Boreen's suggested alternative after a rejection, when offered.
+- Waits for the score animation, records scores and timings, then advances.
 - Completes all seven questions and prints a journey summary.
-- Records candidate outcomes, scores and solving times in local CSV files.
 
 ## Setup (Windows PowerShell)
 
-```powershell
+\`\`\`powershell
 # Create a virtual environment.
 py -m venv .venv
 
 # Activate the virtual environment.
-.\.venv\Scripts\Activate.ps1
+.\\.venv\\Scripts\\Activate.ps1
 
 # Install the Python dependencies.
 py -m pip install -r requirements.txt
@@ -33,52 +43,61 @@ py -m playwright install firefox
 
 # Create your private environment file.
 Copy-Item .env.example .env
-```
+\`\`\`
 
-Add your OpenAI API key to `.env`. Never share or commit this file.
+Add your OpenAI API key to .env. Never share or commit this file.
 
 If PowerShell blocks activation, use the environment's Python directly:
 
-```powershell
+\`\`\`powershell
 # Install dependencies without activation.
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt
 
-# Run without activating the environment.
-.\.venv\Scripts\python.exe main.py
-```
+# Run the default England edition.
+.\\.venv\\Scripts\\python.exe UK.py
+\`\`\`
 
-## Run
+## Run a regional edition
 
-```powershell
-# Start the automated Boreen player.
-py main.py
-```
+\`\`\`powershell
+# Launch England with its persistent Firefox profile.
+py UK.py
 
-The script opens a dedicated Firefox profile in normal (non-private) mode. Sign in to Boreen in that window once; the profile retains its login between runs. Start the daily journey manually in the browser. The script then detects the questions and handles the rest of the journey automatically.
+# Launch Wales with its persistent Firefox profile.
+py Wales.py
+
+# Launch Scotland with its persistent Firefox profile.
+py Scot.py
+
+# Launch Ireland with its persistent Firefox profile.
+py Ireland.py
+
+# Launch the USA with its persistent Firefox profile.
+py USA.py
+
+# Choose an edition in a temporary private session.
+py test.py
+\`\`\`
+
+The first time a regional launcher is used, sign in if desired. Its Firefox profile is kept separately from the other editions. The test launcher does not use or alter those saved profiles.
 
 ## Statistics and data
 
-At the end of a completed journey, the terminal reports:
-
-- The score for each question (Q1–Q7).
-- Total journey score and average score per question.
-- Time from reading each question until the score screen appears.
-- Comparison against the average score of previously recorded journeys.
-
 Local data is stored in:
 
-- `data/boreen_attempts.csv` — candidate submissions and outcomes.
-- `data/boreen_journeys.csv` — per-question scores, total scores and solving times.
-- `data/firefox-profile/` — persistent Firefox login session.
+- data/boreen_attempts.csv — candidate submissions and outcomes.
+- data/boreen_journeys.csv — per-question scores, total scores and solving times.
+- data/firefox-profile/ — existing England profile.
+- data/firefox-profiles/ — other persistent regional profiles.
 
 These files are excluded from Git.
 
 ## Configuration and limitations
 
-- The solver currently requests three candidates per question.
-- The 24-second safety limit is a conservative cutoff, not a reading of Boreen's actual countdown.
-- The score screen can appear after either an accepted answer or a timeout; the score is recorded, but the accepted candidate is not always independently confirmed.
-- Popularity and validity confidence are AI estimates, not actual Boreen player statistics.
+- The solver returns three candidates after internally considering a wider set.
+- Rarity and validity are AI estimates, not actual Boreen player statistics.
+- The 24-second safety limit is a conservative cutoff.
+- The score screen can appear after an accepted answer or a timeout; accepted answers are not always independently confirmed.
 - The script does not automatically click the homepage start button.
 - Changes to Boreen's website may require selector updates.
 
