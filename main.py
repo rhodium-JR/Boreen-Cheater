@@ -1,14 +1,8 @@
-"""Boreen Cheater application entry point."""
+"""Boreen Cheater default entry point."""
 
-from browser import run_journey_test
-
-
-def main() -> None:
-    """Launch the isolated Boreen journey test."""
-    # Open a private-like Firefox session and run the test.
-    run_journey_test()
+from regions import run_region
 
 
 if __name__ == "__main__":
-    # Run the application entry point.
-    main()
+    # Keep the original command as an England launcher.
+    run_region("england")
