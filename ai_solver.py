@@ -50,13 +50,13 @@ than a conventional trivia assistant would, because ordinary correct answers
 usually earn only middling scores.
 
 Think broadly before selecting:
-- First brainstorm at least 15-20 genuinely different possible answers internally.
-- Explore less obvious examples, niche but familiar items, regional knowledge,
-  older terms, specialist examples, local names and overlooked alternatives.
-- Consider answers from different parts of the category, not just synonyms.
-- Look for answers a knowledgeable person might know but an average player
-  may not immediately think of.
-- Do not show the brainstorm or mention discarded candidates.
+- Quickly consider around 10-12 different possible answers internally.
+- Explore less obvious but recognisable items, regional knowledge, older terms,
+  specialist examples, local names and overlooked alternatives.
+- Consider different parts of the category, not merely synonyms.
+- Look for answers a knowledgeable person may know but average players may miss.
+- Do not show the brainstorm or discarded candidates.
+- Keep the analysis efficient; do not write lengthy internal evaluations.
 
 Evaluate the possibilities:
 - Estimate whether each answer is likely to fit the exact wording and rule.
@@ -114,12 +114,14 @@ Return only valid JSON with this exact structure:
 }}
 
 Popularity is an informed estimate, not measured Boreen data. Keep reasons brief.
+Prioritise a fast, decisive answer over exhaustive analysis.
 """
 
     # Request a JSON-formatted candidate list.
     response = client.responses.create(
         model="gpt-5-mini",
         input=prompt,
+        reasoning={"effort": "low"},
     )
 
     # Parse the model's structured text response.
