@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 from ai_solver import generate_candidates
 
@@ -119,6 +119,16 @@ def save_attempt(
                 "score": score,
             }
         )
+
+
+def safe_inner_text(locator, timeout_ms: int = 250) -> str:
+    """Read locator text without stalling when page elements disappear."""
+    # Read text with a short timeout to handle changing page elements.
+    try:
+        return locator.inner_text(timeout=timeout_ms).strip()
+    except PlaywrightTimeoutError:
+        # Treat a disappearing or detached element as temporarily unavailable.
+        return ""
 
 
 def visible_score(page) -> str:
@@ -357,7 +367,7 @@ def run_journey_test() -> None:
                 old_feedback = ""
                 feedback_locator = page.locator(FEEDBACK_SELECTOR)
                 if feedback_locator.count() and feedback_locator.is_visible():
-                    old_feedback = feedback_locator.inner_text().strip()
+                    old_feedback = safe_inner_text(feedback_locator)
 
                 # Fill and submit the candidate answer.
                 page.locator(ANSWER_SELECTOR).fill(answer)
@@ -375,7 +385,7 @@ def run_journey_test() -> None:
                     # Check for a new rejection message.
                     feedback = page.locator(FEEDBACK_SELECTOR)
                     if feedback.count() and feedback.is_visible():
-                        feedback_text = feedback.inner_text().strip()
+                        feedback_text = safe_inner_text(feedback)
                         if feedback_text and feedback_text != old_feedback:
                             outcome = "rejected"
                             break
@@ -397,7 +407,7 @@ def run_journey_test() -> None:
 
                 # Record rejected candidates for later analysis.
                 if outcome == "rejected":
-                    message = page.locator(FEEDBACK_SELECTOR).inner_text().strip()
+                    message = safe_inner_text(page.locator(FEEDBACK_SELECTOR))
                     print(f"Rejected {index}/3: {answer} — {message}")
                     save_attempt(
                         question_number, question, rule, answer, "rejected"
