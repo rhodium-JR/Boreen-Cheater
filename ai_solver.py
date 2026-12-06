@@ -26,66 +26,94 @@ def get_client() -> OpenAI:
 def generate_candidates(
     question: str,
     rule: str,
-    category: str = "",
+    region: str = "England",
     count: int = 3,
 ) -> list[dict[str, str]]:
-    """Generate ranked, plausible answers with estimated popularity."""
+    """Generate concise answers, prioritising rarity without sacrificing validity."""
     # Create the OpenAI client.
     client = get_client()
 
-    # Explain the game and candidate-ranking objective.
+    # Explain the game and regional answer strategy.
     prompt = f"""
-You are generating candidate answers for Boreen, a UK daily trivia game.
+You are an expert answer strategist for Boreen, a regional daily trivia game.
 
 Generate exactly {count} distinct answer candidates for this question.
 
-Category: {category or "Not supplied"}
+Region: {region}
 Question: {question}
 Rule: {rule or "No additional rule supplied"}
 
-Answer formatting (very important):
-- Keep answers as short as possible: usually one word.
-- Use two words only when genuinely needed, such as a person's or place's full name.
-- Give the core answer, not a description of the answer.
-- Do not add articles, quantities or unnecessary qualifiers.
-- Avoid descriptive modifiers unless they are essential to identify the answer.
-- For example, use 'Cufflinks', not 'A pair of cufflinks'.
-- Use 'Torch', not 'Miniature torch', unless the question specifically requires it.
-- Do not add introductory wording such as 'a type of' or 'the name of'.
-- Return the shortest natural form likely to match a trivia answer list.
-- Preserve essential parts of proper names and established multi-word terms.
+Your main objective:
+Find answers that are very likely to be accepted but that relatively few
+players in this region are likely to submit. Prioritise rarity more strongly
+than a conventional trivia assistant would, because ordinary correct answers
+usually earn only middling scores.
 
-Ranking objective:
-- Rank the best candidates first.
-- Put the least obvious plausible answer first.
-- Prefer specific answers that are likely valid, but keep their wording concise.
-- Avoid common, obvious answers unless they are the only credible options.
-- Avoid answers that are obscure merely for the sake of obscurity.
-- Do not invent words, facts, menu items or entities.
-- Avoid synonyms and near-duplicates.
-- Consider whether a typical UK player might think of the answer.
-- The answer field must contain only the exact short answer to type into Boreen.
-- Never add explanations, evidence, labels, prefixes or category descriptions.
-- Never add parentheses, brackets, quotation marks or clarifying text.
-- For a place question, return only the place name, e.g. 'Colchester'.
-- Boreen's accepted-answer list and actual popularity data are unknown.
-- Do not claim that any answer is accepted or truly rare.
+Think broadly before selecting:
+- First brainstorm at least 15-20 genuinely different possible answers internally.
+- Explore less obvious examples, niche but familiar items, regional knowledge,
+  older terms, specialist examples, local names and overlooked alternatives.
+- Consider answers from different parts of the category, not just synonyms.
+- Look for answers a knowledgeable person might know but an average player
+  may not immediately think of.
+- Do not show the brainstorm or mention discarded candidates.
+
+Evaluate the possibilities:
+- Estimate whether each answer is likely to fit the exact wording and rule.
+- Prefer answers with high factual confidence and a credible chance of being
+  on a curated trivia answer list.
+- Estimate how likely an average player from the specified region is to submit it.
+- Strongly favour less obvious answers when their validity remains convincing.
+- Avoid answers that are merely obscure, dubious, disputed or technically
+  correct but unlikely to appear on a curated list.
+- Do not default to the first famous or most familiar examples.
+- Avoid giving three answers that are essentially the same idea.
+
+Regional awareness:
+- Interpret references, spelling, terminology and cultural knowledge in the
+  context of {region}.
+- Prefer region-relevant answers where the question calls for them.
+- Do not force a regional connection when the question is general.
+
+Answer formatting:
+- Keep answers as short as possible: usually one word.
+- Use two words only when genuinely needed, such as a full name or established term.
+- Give the core answer, not a description.
+- Do not add articles, quantities or unnecessary qualifiers.
+- For example, use 'Cufflinks', not 'A pair of cufflinks'.
+- Use 'Torch', not 'Miniature torch', unless the question requires it.
+- Preserve essential parts of proper names and established multi-word terms.
+- The answer field must contain only the exact concise answer to type into Boreen.
+
+Ranking:
+- Rank the strongest rarity-and-validity balance first.
+- Candidate 1 should be the boldest credible choice.
+- Candidate 2 should be a different, similarly plausible less-obvious choice.
+- Candidate 3 should be the safest high-confidence fallback, while still avoiding
+  an unnecessarily obvious answer.
+- Do not make all three candidates conservative.
+
+Never:
+- Invent words, facts, people, places, products or entities.
+- Add explanations, evidence, labels, prefixes or category descriptions
+  to the answer field.
+- Add parentheses, brackets, quotation marks or clarifying text.
+- Claim to know Boreen's private accepted-answer list or actual player statistics.
+- Treat estimated popularity as measured data.
 
 Return only valid JSON with this exact structure:
 {{
   "candidates": [
     {{
       "answer": "Exact concise answer only",
-      "reason": "Why it fits the question and rule",
+      "reason": "Short reason it fits and why it may be less obvious",
       "popularity": "low, medium, or high",
       "validity_confidence": "low, medium, or high"
     }}
   ]
 }}
 
-Popularity is an estimate of how commonly players might submit the answer,
-not a measured Boreen statistic. Order candidates from the best balance of rarity and validity
-to the safest fallback. Keep each answer and reason very short.
+Popularity is an informed estimate, not measured Boreen data. Keep reasons brief.
 """
 
     # Request a JSON-formatted candidate list.
