@@ -277,27 +277,48 @@ def print_journey_statistics(
     else:
         print("Historical average: not available yet.")
 
-def run_journey_test() -> None:
-    """Run a hands-off Boreen journey in a persistent Firefox profile."""
+def run_journey(
+    boreen_url: str = BOREEN_URL,
+    region: str = "England",
+    private_session: bool = False,
+    profile_name: str = "england",
+) -> None:
+    """Run a Boreen journey using a persistent or temporary Firefox session."""
     # Start Playwright's synchronous browser controller.
     with sync_playwright() as playwright:
         # Create the profile folder without deleting saved login data.
         DATA_DIR.mkdir(exist_ok=True)
 
-        # Launch a normal persistent Firefox profile.
-        context = playwright.firefox.launch_persistent_context(
-            user_data_dir=str(FIREFOX_PROFILE),
-            headless=False,
-        )
+        # Launch either a temporary private context or persistent profile.
+        browser = None
+        if private_session:
+            # Launch a clean Firefox browser for this test.
+            browser = playwright.firefox.launch(headless=False)
+            context = browser.new_context()
+        else:
+            # Preserve the existing England profile path for its login.
+            profile_path = (
+                FIREFOX_PROFILE
+                if profile_name == "england"
+                else DATA_DIR / "firefox-profiles" / profile_name
+            )
+            context = playwright.firefox.launch_persistent_context(
+                user_data_dir=str(profile_path),
+                headless=False,
+            )
 
         # Reuse the initial tab or create a new one.
         page = context.pages[0] if context.pages else context.new_page()
 
-        # Open Boreen and wait for manual quiz start.
-        page.goto(BOREEN_URL, wait_until="domcontentloaded")
+        # Open the selected regional Boreen and wait for manual quiz start.
+        page.goto(boreen_url, wait_until="domcontentloaded")
         print(f"Opened: {page.title()}")
+        print(f"Region: {region}")
         print("Start the journey in Firefox; the script will detect it.")
-        print("This Firefox profile keeps its login between runs.")
+        if private_session:
+            print("This is a temporary private session; it will not retain login data.")
+        else:
+            print(f"This Firefox profile keeps its {region} login between runs.")
 
         # Detect the first question without terminal interaction.
         if not wait_for_question(page):
@@ -338,7 +359,7 @@ def run_journey_test() -> None:
             print("Generating three rarity-focused candidates...")
 
             # Request three ranked AI candidates.
-            candidates = generate_candidates(question, rule, count=3)
+            candidates = generate_candidates(question, rule, region=region, count=3)
 
             # Print the candidate list for later review.
             for index, candidate in enumerate(candidates, start=1):
@@ -550,5 +571,9 @@ def run_journey_test() -> None:
                 page.wait_for_timeout(15000)
                 break
 
-        # Close Firefox while retaining its persistent profile.
+        # Close the browser context after the journey.
         context.close()
+
+        # Close the temporary browser when using private mode.
+        if browser is not None:
+            browser.close()
