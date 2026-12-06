@@ -550,20 +550,32 @@ def run_journey(
             )
 
             # Print the settled score before advancing.
-            button = page.locator(NEXT_SELECTOR)
-            button_text = button.inner_text().strip()
             print(f"Q{question_number} score: {score_text or '[not detected]'}")
-            print(f"Automatically advancing: {button_text}")
 
-            # Click Next question or the final-result button.
-            button.click()
-
-            # Show the final journey result after question seven.
+            # Handle the final question separately from normal advances.
             if question_number == 7:
-                # Wait for the final result page to render.
-                page.wait_for_timeout(1500)
-                print("\\n========== FINAL JOURNEY RESULT ==========")
-                print(page.locator("body").inner_text())
+                # Search visible buttons for the final journey action.
+                buttons = page.locator("button:visible")
+                final_button = None
+                final_button_text = ""
+                for button_index in range(buttons.count()):
+                    # Read each button without waiting for missing elements.
+                    candidate_button = buttons.nth(button_index)
+                    candidate_text = safe_inner_text(candidate_button, 300)
+                    if re.search(r"result|finish|journey|continue", candidate_text, re.I):
+                        final_button = candidate_button
+                        final_button_text = candidate_text
+                        break
+
+                # Open the final result when a suitable button exists.
+                if final_button is not None:
+                    print(f"Opening final journey result: {final_button_text}")
+                    final_button.click(timeout=1000)
+                    page.wait_for_timeout(1500)
+                    print("\\n========== FINAL JOURNEY RESULT ==========")
+                    print(safe_inner_text(page.locator("body"), 1000))
+                else:
+                    print("Final-result button not found; saving the seven-question scores.")
 
                 # Save the completed journey and print its statistics.
                 save_journey_summary(run_id, question_scores, question_times)
@@ -572,6 +584,17 @@ def run_journey(
                 # Leave the final result visible briefly.
                 page.wait_for_timeout(15000)
                 break
+
+            # Find the normal next-question button without long waits.
+            button = page.locator(NEXT_SELECTOR)
+            button_text = safe_inner_text(button, 500)
+            if not button_text:
+                print("Next-question button not found; stopping safely.")
+                break
+
+            # Click the next-question button.
+            print(f"Automatically advancing: {button_text}")
+            button.click(timeout=1000)
 
         # Close the browser context after the journey.
         context.close()
