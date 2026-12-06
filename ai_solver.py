@@ -43,16 +43,28 @@ Category: {category or "Not supplied"}
 Question: {question}
 Rule: {rule or "No additional rule supplied"}
 
+Answer formatting (very important):
+- Keep answers as short as possible: usually one word.
+- Use two words only when genuinely needed, such as a person's or place's full name.
+- Give the core answer, not a description of the answer.
+- Do not add articles, quantities or unnecessary qualifiers.
+- Avoid descriptive modifiers unless they are essential to identify the answer.
+- For example, use 'Cufflinks', not 'A pair of cufflinks'.
+- Use 'Torch', not 'Miniature torch', unless the question specifically requires it.
+- Do not add introductory wording such as 'a type of' or 'the name of'.
+- Return the shortest natural form likely to match a trivia answer list.
+- Preserve essential parts of proper names and established multi-word terms.
+
 Ranking objective:
 - Rank the best candidates first.
 - Put the least obvious plausible answer first.
-- Prefer specific answers that are likely valid.
+- Prefer specific answers that are likely valid, but keep their wording concise.
 - Avoid common, obvious answers unless they are the only credible options.
 - Avoid answers that are obscure merely for the sake of obscurity.
 - Do not invent words, facts, menu items or entities.
 - Avoid synonyms and near-duplicates.
 - Consider whether a typical UK player might think of the answer.
-- The answer field must contain only the exact answer to type into Boreen.
+- The answer field must contain only the exact short answer to type into Boreen.
 - Never add explanations, evidence, labels, prefixes or category descriptions.
 - Never add parentheses, brackets, quotation marks or clarifying text.
 - For a place question, return only the place name, e.g. 'Colchester'.
@@ -63,7 +75,7 @@ Return only valid JSON with this exact structure:
 {{
   "candidates": [
     {{
-      "answer": "Exact answer only, with no explanation or brackets",
+      "answer": "Exact concise answer only",
       "reason": "Why it fits the question and rule",
       "popularity": "low, medium, or high",
       "validity_confidence": "low, medium, or high"
