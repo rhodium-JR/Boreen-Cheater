@@ -412,6 +412,72 @@ def run_journey_test() -> None:
                     save_attempt(
                         question_number, question, rule, answer, "rejected"
                     )
+
+                    # Check whether Boreen offers a suggested alternative.
+                    suggestion = page.locator(".suggest-btn")
+                    if suggestion.count() and suggestion.is_visible():
+                        # Remember current feedback before selecting the suggestion.
+                        suggestion_feedback = safe_inner_text(
+                            page.locator(FEEDBACK_SELECTOR)
+                        )
+
+                        # Click Boreen's suggested alternative immediately.
+                        suggestion.click(timeout=500)
+
+                        # Give the suggested answer the same response window.
+                        suggestion_deadline = min(
+                            question_deadline,
+                            time.monotonic() + RESPONSE_WAIT_SECONDS,
+                        )
+                        suggestion_outcome = "pending"
+
+                        # Watch for acceptance, rejection or page transition.
+                        while time.monotonic() < suggestion_deadline:
+                            # Check whether Boreen rejected its own suggestion.
+                            current_feedback = safe_inner_text(
+                                page.locator(FEEDBACK_SELECTOR)
+                            )
+                            if (
+                                current_feedback
+                                and current_feedback != suggestion_feedback
+                            ):
+                                suggestion_outcome = "rejected"
+                                break
+
+                            # Detect the score-screen transition.
+                            next_button = page.locator(NEXT_SELECTOR)
+                            if next_button.count() and next_button.is_visible():
+                                suggestion_outcome = "checkpoint"
+                                break
+
+                            # Detect removal of the question prompt.
+                            prompt = page.locator(QUESTION_SELECTOR)
+                            if not prompt.count() or not prompt.is_visible():
+                                suggestion_outcome = "checkpoint"
+                                break
+
+                            # Briefly wait before checking again.
+                            page.wait_for_timeout(100)
+
+                        # Stop trying candidates when Boreen accepts its suggestion.
+                        if suggestion_outcome == "checkpoint":
+                            print("Boreen's suggested answer was accepted.")
+                            last_candidate = f"Boreen suggestion for: {answer}"
+                            result_found = True
+                            break
+
+                        # Record a suggestion that Boreen also rejected.
+                        if suggestion_outcome == "rejected":
+                            print("Boreen's suggested answer was also rejected.")
+                            save_attempt(
+                                question_number,
+                                question,
+                                rule,
+                                f"Boreen suggestion for: {answer}",
+                                "suggestion_rejected",
+                            )
+
+                    # Try the next AI candidate if no suggestion was accepted.
                     continue
 
                 # Stop candidate submission when the page advances.
