@@ -324,6 +324,8 @@ def run_journey(
         if not wait_for_question(page):
             print("No question detected within five minutes.")
             context.close()
+            if browser is not None:
+                browser.close()
             return
 
         # Create an identifier for this journey.
