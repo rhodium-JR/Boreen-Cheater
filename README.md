@@ -79,7 +79,7 @@ py USA.py
 py test.py
 \`\`\`
 
-The first time a regional launcher is used, sign in if desired. Its Firefox profile is kept separately from the other editions. The test launcher does not use or alter those saved profiles.
+The first time a regional launcher is used, sign in if desired. Its Firefox profile is kept separately from the other editions. The test launcher does not use or alter those saved profiles. `All.py` runs England, Wales, Scotland, Ireland and USA in sequence, pausing between editions so you can quit early.
 
 ## Statistics and data
 
