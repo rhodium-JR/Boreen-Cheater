@@ -131,37 +131,45 @@ def save_attempt(
     # Check whether the CSV needs its header.
     needs_header = not CSV_PATH.exists()
 
-    # Append the attempt without overwriting earlier results.
-    with CSV_PATH.open("a", newline="", encoding="utf-8") as file:
-        # Define the columns recorded for each attempt.
-        fields = [
-            "timestamp",
-            "question_number",
-            "question",
-            "rule",
-            "candidate",
-            "status",
-            "score",
-        ]
+    # Define the columns recorded for each attempt.
+    fields = [
+        "timestamp",
+        "question_number",
+        "question",
+        "rule",
+        "candidate",
+        "status",
+        "score",
+    ]
 
-        # Create a CSV writer using the defined columns.
-        writer = csv.DictWriter(file, fieldnames=fields)
+    # Append the attempt without interrupting the SQLite database workflow.
+    try:
+        # Open the CSV in append mode.
+        with CSV_PATH.open("a", newline="", encoding="utf-8") as file:
+            # Create a CSV writer using the defined columns.
+            writer = csv.DictWriter(file, fieldnames=fields)
 
-        # Write the header only for a new file.
-        if needs_header:
-            writer.writeheader()
+            # Write the header only for a new file.
+            if needs_header:
+                writer.writeheader()
 
-        # Store the candidate outcome.
-        writer.writerow(
-            {
-                "timestamp": datetime.now().isoformat(timespec="seconds"),
-                "question_number": question_number,
-                "question": question,
-                "rule": rule,
-                "candidate": candidate,
-                "status": status,
-                "score": score,
-            }
+            # Store the candidate outcome.
+            writer.writerow(
+                {
+                    "timestamp": datetime.now().isoformat(timespec="seconds"),
+                    "question_number": question_number,
+                    "question": question,
+                    "rule": rule,
+                    "candidate": candidate,
+                    "status": status,
+                    "score": score,
+                }
+            )
+    except PermissionError:
+        # Keep the run alive when Excel or another app locks the CSV.
+        print(
+            "WARNING: CSV is locked or read-only; result remains saved in SQLite.",
+            flush=True,
         )
 
 
@@ -722,7 +730,17 @@ def run_journey(
 
             # Stop safely if the score screen never appears.
             if not result_found:
+                # Capture page state to diagnose missed score transitions.
+                body_text = safe_inner_text(page.locator("body"), 1000)
+                body_excerpt = " ".join(body_text.split())[:500]
+                buttons = page.locator("button:visible")
+                button_labels = [
+                    safe_inner_text(buttons.nth(index), 200)
+                    for index in range(min(buttons.count(), 8))
+                ]
                 print("Score screen was not detected; stopping automation.")
+                print(f"Page text at timeout: {body_excerpt or '[empty]'}")
+                print(f"Visible buttons at timeout: {button_labels}")
                 break
 
             # Stop the solving timer when the result screen first appears.
