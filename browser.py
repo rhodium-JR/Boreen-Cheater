@@ -398,6 +398,13 @@ def run_journey(
             except PlaywrightTimeoutError:
                 print("Start button not found; checking whether a journey is already active.")
 
+        # Re-read the quiz number after dynamic page content has loaded.
+        issue_text = safe_inner_text(page.locator(ISSUE_SELECTOR), 1000)
+        issue_match = re.search(r"#?(\d+)", issue_text)
+        issue_number = issue_match.group(1) if issue_match else issue_number
+        if issue_number:
+            db.save_issue_number(region, issue_number)
+
         # Catch a final page that appeared during the start-button wait.
         completed_total = page.locator(FINAL_TOTAL_SELECTOR)
         completed_copy = page.locator(COPY_RESULT_SELECTOR)
