@@ -451,13 +451,65 @@ def run_journey(
                 browser.close()
             return
 
-        # Detect the active or resumed question.
-        if not wait_for_question(page):
-            print("No active question detected; skipping this region safely.")
-            context.close()
-            if browser is not None:
-                browser.close()
-            return
+        # Detect an active question or an interrupted score screen.
+        if not wait_for_question(page, timeout_seconds=8):
+            # Check whether Boreen is showing a score screen with Next.
+            checkpoint_button = page.locator(NEXT_SELECTOR)
+            checkpoint_number = current_question_number(page)
+            if (
+                checkpoint_button.count()
+                and checkpoint_button.is_visible()
+                and checkpoint_number is not None
+            ):
+                # Read the completed question details where still available.
+                checkpoint_question = safe_inner_text(
+                    page.locator(QUESTION_SELECTOR), 500
+                )
+                checkpoint_rule = safe_inner_text(page.locator(RULE_SELECTOR), 300)
+                checkpoint_score_text = visible_score(page)
+                checkpoint_score = (
+                    score_value(checkpoint_score_text)
+                    if checkpoint_score_text
+                    else 0
+                )
+
+                # Store this interrupted question as a code error.
+                db.save_question(
+                    region=region,
+                    question_number=checkpoint_number,
+                    question=checkpoint_question,
+                    rule=checkpoint_rule,
+                    answer="code_error",
+                    score=checkpoint_score,
+                    elapsed_seconds=None,
+                    status="code_error",
+                )
+                print(
+                    f"Found score screen for Q{checkpoint_number}: "
+                    f"{checkpoint_score} miles; saved as code_error.",
+                    flush=True,
+                )
+
+                # Advance from the existing score screen.
+                try:
+                    checkpoint_button.click(timeout=5000)
+                except PlaywrightTimeoutError:
+                    print("Could not click the existing Next question button.")
+                else:
+                    # Wait for the next question to become visible.
+                    if not wait_for_question(page, checkpoint_question, 30):
+                        print("Next question did not appear; skipping this region.")
+                        context.close()
+                        if browser is not None:
+                            browser.close()
+                        return
+            else:
+                # Report the page state when neither question nor checkpoint exists.
+                print("No active question or score checkpoint detected; skipping this region.")
+                context.close()
+                if browser is not None:
+                    browser.close()
+                return
 
         # Read the current position from Boreen's question counter.
         start_question = current_question_number(page) or 1
