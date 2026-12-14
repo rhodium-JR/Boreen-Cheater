@@ -67,10 +67,15 @@ def current_question_number(page) -> int | None:
     # Return None when no counter is available.
     return int(match.group(1)) if match else None
 
-def wait_for_question(page, previous_question: str = "") -> bool:
-    """Wait for a question different from the previous one."""
-    # Set a generous wait because the user starts the game manually.
-    deadline = time.monotonic() + 300
+def wait_for_question(
+    page,
+    previous_question: str = "",
+    timeout_seconds: int = 30,
+) -> bool:
+    """Wait for a question and report useful page diagnostics."""
+    # Set a bounded wait instead of silently waiting five minutes.
+    deadline = time.monotonic() + timeout_seconds
+    next_report = time.monotonic() + 5
 
     # Check the page until a new question appears.
     while time.monotonic() < deadline:
@@ -78,14 +83,36 @@ def wait_for_question(page, previous_question: str = "") -> bool:
         locator = page.locator(QUESTION_SELECTOR)
         if locator.count() and locator.is_visible():
             # Ignore a question that has not changed yet.
-            current = locator.inner_text().strip()
+            current = safe_inner_text(locator, 500)
             if current and current != previous_question:
+                print("Active question detected.", flush=True)
                 return True
+
+        # Print the current page state every five seconds.
+        if time.monotonic() >= next_report:
+            # Read visible page text without dumping the entire page.
+            body_text = safe_inner_text(page.locator("body"), 500)
+            body_excerpt = " ".join(body_text.split())[:350]
+            # Read visible button labels to identify the current screen.
+            buttons = page.locator("button:visible")
+            button_labels = []
+            for index in range(min(buttons.count(), 8)):
+                label = safe_inner_text(buttons.nth(index), 200)
+                if label:
+                    button_labels.append(label)
+            # Report URL, title, page text and available buttons.
+            print(f"Still waiting for question. URL: {page.url}", flush=True)
+            print(f"Page title: {page.title()}", flush=True)
+            print(f"Page text: {body_excerpt or '[empty]'}", flush=True)
+            print(f"Visible buttons: {button_labels or '[none]'}", flush=True)
+            # Schedule the next diagnostic report.
+            next_report = time.monotonic() + 5
 
         # Avoid busy-waiting while the page updates.
         page.wait_for_timeout(250)
 
-    # Report that no new question appeared.
+    # Report that no new question appeared before the timeout.
+    print(f"No question appeared within {timeout_seconds} seconds.", flush=True)
     return False
 
 
