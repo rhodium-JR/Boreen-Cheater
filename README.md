@@ -79,7 +79,7 @@ py USA.py
 py test.py
 \`\`\`
 
-The first time a regional launcher is used, sign in if desired. Its Firefox profile is kept separately from the other editions. The test launcher does not use or alter those saved profiles. `All.py` runs England, Wales, Scotland, Ireland and USA in sequence, pausing between editions so you can quit early.
+The first time a regional launcher is used, sign in if desired. Its Firefox profile is kept separately from the other editions. The test launcher does not use or alter those saved profiles. `All.py` runs England, Wales, Scotland, Ireland and USA automatically in sequence. It starts each journey and runs Firefox headlessly, without opening a browser window or requiring terminal input. Each region still uses its saved Firefox profile.
 
 ## Statistics and data
 
@@ -98,7 +98,7 @@ These files are excluded from Git.
 - Rarity and validity are AI estimates, not actual Boreen player statistics.
 - The 24-second safety limit is a conservative cutoff.
 - The score screen can appear after an accepted answer or a timeout; accepted answers are not always independently confirmed.
-- The script does not automatically click the homepage start button.
+- The automated launcher clicks the homepage start button when available. Headless mode requires each regional Firefox profile to already have a valid login if the site requires one.
 - Changes to Boreen's website may require selector updates.
 
 Check Boreen's terms before using automated submissions on the live service.
