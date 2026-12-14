@@ -32,7 +32,7 @@ FIREFOX_PROFILE = DATA_DIR / "firefox-profile"
 # Keep a safety margin inside Boreen's 25-second question timer.
 QUESTION_LIMIT_SECONDS = 24
 RESPONSE_WAIT_SECONDS = 2
-SCORE_SCREEN_PAUSE_SECONDS = 10
+SCORE_SCREEN_PAUSE_SECONDS = 5
 
 
 def read_current_question(page) -> dict[str, str]:
