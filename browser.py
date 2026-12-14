@@ -19,6 +19,7 @@ ANSWER_SELECTOR = "#answer"
 FEEDBACK_SELECTOR = ".feedback-msg"
 NEXT_SELECTOR = "button.btn.btn-primary.btn-next"
 SCORE_SELECTOR = ".km-chip"
+FINAL_TOTAL_SELECTOR = ".total > b:nth-child(1)"
 
 # Public Boreen homepage and local result storage.
 BOREEN_URL = "https://boreen.co.uk/"
@@ -282,6 +283,8 @@ def run_journey(
     region: str = "England",
     private_session: bool = False,
     profile_name: str = "england",
+    headless: bool = True,
+    auto_start: bool = True,
 ) -> None:
     """Run a Boreen journey using a persistent or temporary Firefox session."""
     # Start Playwright's synchronous browser controller.
@@ -293,7 +296,7 @@ def run_journey(
         browser = None
         if private_session:
             # Launch a clean Firefox browser for this test.
-            browser = playwright.firefox.launch(headless=False)
+            browser = playwright.firefox.launch(headless=headless)
             context = browser.new_context()
         else:
             # Preserve the existing England profile path for its login.
@@ -304,21 +307,31 @@ def run_journey(
             )
             context = playwright.firefox.launch_persistent_context(
                 user_data_dir=str(profile_path),
-                headless=False,
+                headless=headless,
             )
 
         # Reuse the initial tab or create a new one.
         page = context.pages[0] if context.pages else context.new_page()
 
-        # Open the selected regional Boreen and wait for manual quiz start.
+        # Open the selected regional Boreen in the configured browser mode.
         page.goto(boreen_url, wait_until="domcontentloaded")
         print(f"Opened: {page.title()}")
         print(f"Region: {region}")
-        print("Start the journey in Firefox; the script will detect it.")
+        print(f"Browser mode: {'headless' if headless else 'visible'}")
         if private_session:
             print("This is a temporary private session; it will not retain login data.")
         else:
             print(f"This Firefox profile keeps its {region} login between runs.")
+
+        # Start the journey automatically when the start button appears.
+        if auto_start:
+            start_button = page.locator(START_SELECTOR)
+            try:
+                start_button.wait_for(state="visible", timeout=15000)
+                start_button.click(timeout=3000)
+                print("Journey started automatically.")
+            except PlaywrightTimeoutError:
+                print("Start button not found; checking whether a journey is already active.")
 
         # Detect the first question without terminal interaction.
         if not wait_for_question(page):
@@ -576,6 +589,23 @@ def run_journey(
                     print(safe_inner_text(page.locator("body"), 1000))
                 else:
                     print("Final-result button not found; saving the seven-question scores.")
+
+                # Read the cumulative final score from the final results screen.
+                final_total_locator = page.locator(FINAL_TOTAL_SELECTOR)
+                final_total_text = ""
+                try:
+                    final_total_locator.wait_for(state="visible", timeout=5000)
+                    final_total_text = safe_inner_text(final_total_locator, 1000)
+                except PlaywrightTimeoutError:
+                    print("Final cumulative score was not detected.")
+
+                # Derive question seven from the cumulative journey total.
+                if final_total_text:
+                    final_total = score_value(final_total_text)
+                    previous_six = sum(question_scores[:-1])
+                    question_scores[-1] = max(0, final_total - previous_six)
+                    print(f"Final journey total: {final_total} miles")
+                    print(f"Q7 score: {question_scores[-1]} miles")
 
                 # Save the completed journey and print its statistics.
                 save_journey_summary(run_id, question_scores, question_times)
