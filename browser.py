@@ -252,15 +252,16 @@ def save_journey_summary(
 
 
 def print_journey_statistics(
-    question_scores: list[int],
+    question_scores: list[int | None],
     question_times: list[float | None],
     current_run_id: str,
     final_total: int | None = None,
 ) -> None:
     """Print question scores, totals and historical comparison."""
-    # Calculate the current journey total and per-question average.
-    total = sum(question_scores)
-    average = total / len(question_scores) if question_scores else 0
+    # Calculate known scores and use the final total when available.
+    known_scores = [score for score in question_scores if score is not None]
+    total = final_total if final_total is not None else sum(known_scores)
+    average = total / 7 if len(known_scores) == 7 else None
 
     # Display each question's score and solving time.
     print("\\n========== JOURNEY STATISTICS ==========")
