@@ -669,11 +669,11 @@ def run_journey(
                         # Read the number of other players choosing our answer.
                         block = answer_blocks.nth(answer_index)
                         others_text = safe_inner_text(block.locator(".qa-others"))
-                        others_match = re.search(r"([\\d,]+)\\s+other players", others_text, re.I)
+                        others_match = re.search(r"([\d,]+)\s+other players", others_text, re.I)
 
                         # Read the total number of accepted answers shown by Boreen.
                         toggle_text = safe_inner_text(block.locator(".qa-toggle"))
-                        total_match = re.search(r"See all ([\\d,]+) answers", toggle_text, re.I)
+                        total_match = re.search(r"See all ([\d,]+) answers", toggle_text, re.I)
 
                         # Store popularity against the corresponding question.
                         db.save_answer_popularity(
