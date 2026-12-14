@@ -170,3 +170,17 @@ def save_answer_popularity(
             """,
             (other_players, answer_count, region, game_date, question_number),
         )
+
+
+def question_scores(region: str, game_date: str | None = None) -> dict[int, int]:
+    """Return all recorded numeric question scores for a daily edition."""
+    game_date = game_date or date.today().isoformat()
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT question_number, score FROM questions
+            WHERE region = ? AND game_date = ? AND score IS NOT NULL
+            """,
+            (region, game_date),
+        ).fetchall()
+    return {int(row["question_number"]): int(row["score"]) for row in rows}
