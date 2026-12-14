@@ -351,31 +351,50 @@ def run_journey(
             except PlaywrightTimeoutError:
                 print("Start button not found; checking whether a journey is already active.")
 
-        # Detect the first question without terminal interaction.
-        if not wait_for_question(page):
-            print("No question detected within five minutes.")
+        # Skip automation when the final results page is already open.
+        completed_total = page.locator(FINAL_TOTAL_SELECTOR)
+        if completed_total.count() and completed_total.is_visible():
+            print(f"Journey already completed: {safe_inner_text(completed_total, 1000)} miles.")
             context.close()
             if browser is not None:
                 browser.close()
             return
 
+        # Detect the active or resumed question.
+        if not wait_for_question(page):
+            print("No active question detected; skipping this region safely.")
+            context.close()
+            if browser is not None:
+                browser.close()
+            return
+
+        # Read the current position from Boreen's question counter.
+        start_question = current_question_number(page) or 1
+        print(f"Resuming from question {start_question} of 7.")
+
         # Create an identifier for this journey.
         run_id = str(uuid.uuid4())
 
-        # Prepare per-question score and timing records.
-        question_scores = []
-        question_times = []
+        # Initialise earlier scores as unknown when resuming.
+        question_scores = [0] * (start_question - 1)
+        question_times = [0.0] * (start_question - 1)
 
         # Track the previous question to detect transitions.
         previous_question = ""
 
-        # Process the seven questions in order.
-        for question_number in range(1, 8):
+        # Process only the remaining questions.
+        for question_number in range(start_question, 8):
             # Wait for the next question after advancing.
-            if question_number > 1:
+            if question_number > start_question:
                 if not wait_for_question(page, previous_question):
-                    print("Could not detect the next question; stopping.")
+                    print("Could not detect the next question; stopping safely.")
                     break
+
+                # Trust the HUD if Boreen advanced unexpectedly.
+                detected_number = current_question_number(page)
+                if detected_number is not None and detected_number != question_number:
+                    print(f"HUD shows question {detected_number}; adjusting position.")
+                    question_number = detected_number
 
             # Read the current question and start its timer.
             details = read_current_question(page)
