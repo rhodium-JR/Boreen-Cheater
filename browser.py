@@ -264,7 +264,7 @@ def print_journey_statistics(
     average = total / 7 if len(known_scores) == 7 else None
 
     # Display each question's score and solving time.
-    print("\\n========== JOURNEY STATISTICS ==========")
+    print("\n========== JOURNEY STATISTICS ==========")
     for index in range(7):
         score = question_scores[index] if index < len(question_scores) else None
         elapsed = question_times[index] if index < len(question_times) else None
@@ -633,7 +633,7 @@ def run_journey(
                     print(f"Opening final journey result: {final_button_text}")
                     final_button.click(timeout=1000)
                     page.wait_for_timeout(1500)
-                    print("\\n========== FINAL JOURNEY RESULT ==========")
+                    print("\n========== FINAL JOURNEY RESULT ==========")
                     print(safe_inner_text(page.locator("body"), 1000))
                 else:
                     print("Final-result button not found; saving the seven-question scores.")
@@ -679,7 +679,15 @@ def run_journey(
 
             # Click the next-question button.
             print(f"Automatically advancing: {button_text}")
-            button.click(timeout=1000)
+            try:
+                # Allow slower page transitions before timing out.
+                button.click(timeout=5000)
+            except PlaywrightTimeoutError:
+                # Check whether the click advanced despite its timeout.
+                print("Next-question click timed out; checking page state.")
+                if not wait_for_question(page, previous_question):
+                    print("The page did not advance; stopping safely.")
+                    break
 
             # Move the loop to the next expected question.
             question_number += 1
