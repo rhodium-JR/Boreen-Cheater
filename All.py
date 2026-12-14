@@ -4,7 +4,7 @@ from regions import REGIONS, run_region
 
 
 def main() -> None:
-    """Launch each regional edition, allowing an early exit."""
+    """Launch all regional editions automatically in sequence."""
     # Keep the editions in the preferred running order.
     region_order = ["england", "wales", "scotland", "ireland", "usa"]
 
@@ -16,7 +16,7 @@ def main() -> None:
         # Announce the next edition.
         print(f"\n{'=' * 50}")
         print(f"Starting {region_name} ({index + 1}/{len(region_order)})")
-        print("The browser will open; start the journey manually.")
+        print("The journey will start automatically in headless mode.")
 
         # Launch this edition and wait for its journey workflow.
         run_region(region_key)
@@ -25,11 +25,6 @@ def main() -> None:
         if index == len(region_order) - 1:
             break
 
-        # Allow the user to continue or quit.
-        choice = input("\nPress Enter for the next edition, or Q to quit: ")
-        if choice.strip().lower() == "q":
-            print("Stopping the regional sequence.")
-            break
 
     # Confirm that the sequence has ended.
     print("\nAll requested editions have been processed.")
