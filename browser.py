@@ -194,7 +194,7 @@ def score_value(score_text: str) -> int:
 
 def save_journey_summary(
     run_id: str,
-    question_scores: list[int],
+    question_scores: list[int | None],
     question_times: list[float | None],
     final_total: int | None = None,
 ) -> None:
@@ -215,7 +215,7 @@ def save_journey_summary(
     # Calculate journey totals and averages.
     known_scores = [score for score in question_scores if score is not None]
     total = final_total if final_total is not None else sum(known_scores)
-    average = total / 7 if len(known_scores) == 7 else 0
+    average = total / 7 if len(known_scores) == 7 else None
 
     # Append the completed journey to the history file.
     with JOURNEYS_PATH.open("a", newline="", encoding="utf-8") as file:
@@ -231,7 +231,7 @@ def save_journey_summary(
             "run_id": run_id,
             "date": datetime.now().isoformat(timespec="seconds"),
             "total_score": total,
-            "average_score": round(average, 2),
+            "average_score": round(average, 2) if average is not None else "",
         }
 
         # Store individual question scores and elapsed times.
@@ -273,7 +273,7 @@ def print_journey_statistics(
 
     # Display the current journey summary.
     print(f"Total: {total} miles")
-    print(f"Average: {average:.2f} miles per question")
+    print(f"Average: {average:.2f} miles per question" if average is not None else "Average: unavailable because earlier scores are missing.")
 
     # Read previous completed journeys when available.
     if not JOURNEYS_PATH.exists():
@@ -392,7 +392,8 @@ def run_journey(
         previous_question = ""
 
         # Process only the remaining questions.
-        for question_number in range(start_question, 8):
+        question_number = start_question
+        while question_number <= 7:
             # Wait for the next question after advancing.
             if question_number > start_question:
                 if not wait_for_question(page, previous_question):
@@ -678,6 +679,9 @@ def run_journey(
             # Click the next-question button.
             print(f"Automatically advancing: {button_text}")
             button.click(timeout=1000)
+
+            # Move the loop to the next expected question.
+            question_number += 1
 
         # Close the browser context after the journey.
         context.close()
