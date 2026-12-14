@@ -18,13 +18,13 @@ Each regional launcher uses its own persistent Firefox profile, so logins are ke
 ## What it does
 
 - Opens the selected Boreen edition.
-- Waits for you to start the journey manually.
+- Starts or continues an existing journey automatically in headless Firefox.
 - Reads each question and its rule.
 - Uses a regional prompt to brainstorm a wider pool of possible answers internally.
 - Ranks three concise candidates, prioritising likely validity and lower popularity.
 - Submits candidates and tries Boreen's suggested alternative after a rejection, when offered.
 - Waits for the score animation, records scores and timings, then advances.
-- Completes all seven questions and prints a journey summary.
+- Reads Boreen's question counter and resumes from the active question.\n- Detects completed journeys and final cumulative scores.
 
 ## Setup (Windows PowerShell)
 
@@ -98,7 +98,7 @@ These files are excluded from Git.
 - Rarity and validity are AI estimates, not actual Boreen player statistics.
 - The 24-second safety limit is a conservative cutoff.
 - The score screen can appear after an accepted answer or a timeout; accepted answers are not always independently confirmed.
-- The automated launcher clicks the homepage start button when available. Headless mode requires each regional Firefox profile to already have a valid login if the site requires one.
+- The automated launcher clicks the homepage start/continue button when available. It reads the `.hud-q` question counter to resume an interrupted journey and recognises the final `.total` score screen. Headless mode requires each regional Firefox profile to already have a valid login if the site requires one. Scores from questions completed before a resumed run are marked as unavailable unless they were captured in that run; the final cumulative total is still recorded.
 - Changes to Boreen's website may require selector updates.
 
 Check Boreen's terms before using automated submissions on the live service.
