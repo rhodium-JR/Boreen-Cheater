@@ -19,6 +19,7 @@ ANSWER_SELECTOR = "#answer"
 FEEDBACK_SELECTOR = ".feedback-msg"
 NEXT_SELECTOR = "button.btn.btn-primary.btn-next"
 SCORE_SELECTOR = ".km-chip"
+HUD_COUNTER_SELECTOR = ".hud-q"
 FINAL_TOTAL_SELECTOR = ".total > b:nth-child(1)"
 
 # Public Boreen homepage and local result storage.
@@ -50,6 +51,18 @@ def read_current_question(page) -> dict[str, str]:
     # Return the extracted page information.
     return {"question": question, "rule": rule, "game_text": game_text}
 
+
+
+def current_question_number(page) -> int | None:
+    """Read the current question number from Boreen's HUD."""
+    # Read the visible question counter.
+    counter_text = safe_inner_text(page.locator(HUD_COUNTER_SELECTOR), 500)
+
+    # Extract the number from Question 2 of 7.
+    match = re.search(r"Question\s+(\d+)\s+of\s+7", counter_text, re.I)
+
+    # Return None when no counter is available.
+    return int(match.group(1)) if match else None
 
 def wait_for_question(page, previous_question: str = "") -> bool:
     """Wait for a question different from the previous one."""
@@ -155,6 +168,11 @@ def wait_for_result_screen(page, seconds: float) -> bool:
         # Detect the visible score-screen button.
         button = page.locator(NEXT_SELECTOR)
         if button.count() and button.is_visible():
+            return True
+
+        # Detect the final results screen.
+        final_total = page.locator(FINAL_TOTAL_SELECTOR)
+        if final_total.count() and final_total.is_visible():
             return True
 
         # Allow the page to update.
