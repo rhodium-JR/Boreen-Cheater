@@ -119,7 +119,7 @@ Prioritise a fast, decisive answer over exhaustive analysis.
 
     # Request a JSON-formatted candidate list.
     response = client.responses.create(
-        model="gpt-5-mini",
+        model="gpt-6-luna",
         input=prompt,
         reasoning={"effort": "low"},
     )
