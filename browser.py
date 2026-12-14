@@ -195,7 +195,8 @@ def score_value(score_text: str) -> int:
 def save_journey_summary(
     run_id: str,
     question_scores: list[int],
-    question_times: list[float],
+    question_times: list[float | None],
+    final_total: int | None = None,
 ) -> None:
     """Save one completed journey for future historical comparisons."""
     # Create the local data directory when needed.
@@ -212,8 +213,9 @@ def save_journey_summary(
     ]
 
     # Calculate journey totals and averages.
-    total = sum(question_scores)
-    average = total / len(question_scores) if question_scores else 0
+    known_scores = [score for score in question_scores if score is not None]
+    total = final_total if final_total is not None else sum(known_scores)
+    average = total / 7 if len(known_scores) == 7 else 0
 
     # Append the completed journey to the history file.
     with JOURNEYS_PATH.open("a", newline="", encoding="utf-8") as file:
@@ -235,10 +237,14 @@ def save_journey_summary(
         # Store individual question scores and elapsed times.
         for index in range(7):
             row[f"q{index + 1}_score"] = (
-                question_scores[index] if index < len(question_scores) else ""
+                question_scores[index]
+                if index < len(question_scores) and question_scores[index] is not None
+                else ""
             )
             row[f"q{index + 1}_seconds"] = (
-                round(question_times[index], 2) if index < len(question_times) else ""
+                round(question_times[index], 2)
+                if index < len(question_times) and question_times[index] is not None
+                else ""
             )
 
         # Write the completed journey.
@@ -247,8 +253,9 @@ def save_journey_summary(
 
 def print_journey_statistics(
     question_scores: list[int],
-    question_times: list[float],
+    question_times: list[float | None],
     current_run_id: str,
+    final_total: int | None = None,
 ) -> None:
     """Print question scores, totals and historical comparison."""
     # Calculate the current journey total and per-question average.
@@ -258,9 +265,11 @@ def print_journey_statistics(
     # Display each question's score and solving time.
     print("\\n========== JOURNEY STATISTICS ==========")
     for index in range(7):
-        score = question_scores[index] if index < len(question_scores) else 0
-        elapsed = question_times[index] if index < len(question_times) else 0
-        print(f"Q{index + 1}: {score} miles | {elapsed:.2f} seconds")
+        score = question_scores[index] if index < len(question_scores) else None
+        elapsed = question_times[index] if index < len(question_times) else None
+        score_text = f"{score} miles" if score is not None else "not recorded"
+        time_text = f"{elapsed:.2f} seconds" if elapsed is not None else "not recorded"
+        print(f"Q{index + 1}: {score_text} | {time_text}")
 
     # Display the current journey summary.
     print(f"Total: {total} miles")
@@ -376,8 +385,8 @@ def run_journey(
         run_id = str(uuid.uuid4())
 
         # Initialise earlier scores as unknown when resuming.
-        question_scores = [0] * (start_question - 1)
-        question_times = [0.0] * (start_question - 1)
+        question_scores = [None] * (start_question - 1)
+        question_times = [None] * (start_question - 1)
 
         # Track the previous question to detect transitions.
         previous_question = ""
@@ -586,7 +595,7 @@ def run_journey(
 
             # Read the final score after its animation settles.
             score_text = visible_score(page)
-            score_miles = score_value(score_text)
+            score_miles = score_value(score_text) if score_text else None
             question_scores.append(score_miles)
 
             # Store the observed score and elapsed time.
@@ -637,16 +646,23 @@ def run_journey(
                     print("Final cumulative score was not detected.")
 
                 # Derive question seven from the cumulative journey total.
-                if final_total_text:
-                    final_total = score_value(final_total_text)
-                    previous_six = sum(question_scores[:-1])
-                    question_scores[-1] = max(0, final_total - previous_six)
+                final_total = score_value(final_total_text) if final_total_text else None
+                if final_total is not None:
+                    # Derive Q7 only when all six earlier scores are known.
+                    if all(score is not None for score in question_scores[:6]):
+                        question_scores[6] = max(0, final_total - sum(question_scores[:6]))
+                        print(f"Q7 score: {question_scores[6]} miles")
+                    else:
+                        print("Q7 individual score unavailable after resuming mid-journey.")
                     print(f"Final journey total: {final_total} miles")
-                    print(f"Q7 score: {question_scores[-1]} miles")
 
                 # Save the completed journey and print its statistics.
-                save_journey_summary(run_id, question_scores, question_times)
-                print_journey_statistics(question_scores, question_times, run_id)
+                save_journey_summary(
+                    run_id, question_scores, question_times, final_total=final_total
+                )
+                print_journey_statistics(
+                    question_scores, question_times, run_id, final_total=final_total
+                )
 
                 # Leave the final result visible briefly.
                 page.wait_for_timeout(15000)
