@@ -10,6 +10,7 @@ from pathlib import Path
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 from ai_solver import generate_candidates
+import database as db
 
 # Selectors confirmed from the Boreen page inspection.
 START_SELECTOR = ".landing-start"
@@ -351,7 +352,10 @@ def run_journey(
         else:
             print(f"This Firefox profile keeps its {region} login between runs.")
 
-        # Start the journey automatically when the start button appears.
+        # Create or locate today's record for this regional edition.
+        journey_exists = db.ensure_journey(region)
+
+        # Start or continue the journey automatically.
         if auto_start:
             start_button = page.locator(START_SELECTOR)
             try:
@@ -381,6 +385,14 @@ def run_journey(
         # Read the current position from Boreen's question counter.
         start_question = current_question_number(page) or 1
         print(f"Resuming from question {start_question} of 7.")
+
+        # Reconcile absent earlier questions after an interrupted run.
+        if journey_exists:
+            missing_questions = db.mark_missing_questions(region, start_question)
+            for missing_number in missing_questions:
+                print(f"Q{missing_number}: recorded as 0 miles (code_error).")
+        elif start_question != 1:
+            print("Warning: first database entry is not question 1.")
 
         # Create an identifier for this journey.
         run_id = str(uuid.uuid4())
@@ -600,13 +612,28 @@ def run_journey(
             score_miles = score_value(score_text) if score_text else None
             question_scores.append(score_miles)
 
-            # Store the observed score and elapsed time.
+            # Treat the score as confirmed once Boreen shows its result screen.
+            result_status = "confirmed" if score_text else "score_missing"
+
+            # Store this question immediately in the daily database.
+            db.save_question(
+                region=region,
+                question_number=question_number,
+                question=question,
+                rule=rule,
+                answer=last_candidate,
+                score=score_miles,
+                elapsed_seconds=elapsed,
+                status=result_status,
+            )
+
+            # Keep the legacy attempt log for candidate-level analysis.
             save_attempt(
                 question_number,
                 question,
                 rule,
                 last_candidate,
-                "result_unconfirmed",
+                result_status,
                 score_text,
             )
 
@@ -635,6 +662,27 @@ def run_journey(
                     page.wait_for_timeout(1500)
                     print("\n========== FINAL JOURNEY RESULT ==========")
                     print(safe_inner_text(page.locator("body"), 1000))
+
+                    # Read the final answer breakdown and popularity counts.
+                    answer_blocks = page.locator(".answers .qa")
+                    for answer_index in range(min(answer_blocks.count(), 7)):
+                        # Read the number of other players choosing our answer.
+                        block = answer_blocks.nth(answer_index)
+                        others_text = safe_inner_text(block.locator(".qa-others"))
+                        others_match = re.search(r"([\\d,]+)\\s+other players", others_text, re.I)
+
+                        # Read the total number of accepted answers shown by Boreen.
+                        toggle_text = safe_inner_text(block.locator(".qa-toggle"))
+                        total_match = re.search(r"See all ([\\d,]+) answers", toggle_text, re.I)
+
+                        # Store popularity against the corresponding question.
+                        db.save_answer_popularity(
+                            region,
+                            datetime.now().date().isoformat(),
+                            answer_index + 1,
+                            int(others_match.group(1).replace(",", "")) if others_match else None,
+                            int(total_match.group(1).replace(",", "")) if total_match else None,
+                        )
                 else:
                     print("Final-result button not found; saving the seven-question scores.")
 
@@ -658,7 +706,29 @@ def run_journey(
                         print("Q7 individual score unavailable after resuming mid-journey.")
                     print(f"Final journey total: {final_total} miles")
 
-                # Save the completed journey and print its statistics.
+                # Compare the database's seven scores with Boreen's total.
+                stored_scores = db.question_scores(region)
+                all_scores_present = all(number in stored_scores for number in range(1, 8))
+                stored_total = sum(stored_scores.values()) if all_scores_present else None
+                scores_match = (
+                    stored_total == final_total
+                    if stored_total is not None and final_total is not None
+                    else None
+                )
+
+                # Store the final total and score consistency result.
+                db.save_final_result(region, final_total, scores_match)
+
+                # Report any discrepancy between local and Boreen totals.
+                if scores_match is False:
+                    print(
+                        f"WARNING: database total {stored_total} does not match "
+                        f"Boreen total {final_total}."
+                    )
+                elif scores_match is True:
+                    print("Database question scores match Boreen's final total.")
+
+                # Save the legacy journey summary for backwards compatibility.
                 save_journey_summary(
                     run_id, question_scores, question_times, final_total=final_total
                 )
