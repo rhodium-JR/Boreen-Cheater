@@ -22,6 +22,8 @@ NEXT_SELECTOR = "button.btn.btn-primary.btn-next"
 SCORE_SELECTOR = ".km-chip"
 HUD_COUNTER_SELECTOR = ".hud-q"
 FINAL_TOTAL_SELECTOR = ".total > b:nth-child(1)"
+ISSUE_SELECTOR = ".issue"
+COPY_RESULT_SELECTOR = "button.btn:nth-child(1)"
 
 # Public Boreen homepage and local result storage.
 BOREEN_URL = "https://boreen.co.uk/"
@@ -355,6 +357,37 @@ def run_journey(
         # Create or locate today's record for this regional edition.
         journey_exists = db.ensure_journey(region)
 
+        # Check whether this edition is already on its final results page.
+        issue_text = safe_inner_text(page.locator(ISSUE_SELECTOR), 500)
+        issue_match = re.search(r"#?(\d+)", issue_text)
+        issue_number = issue_match.group(1) if issue_match else None
+        copy_button = page.locator(COPY_RESULT_SELECTOR)
+        copy_button_text = safe_inner_text(copy_button, 500) if copy_button.count() else ""
+        final_total = page.locator(FINAL_TOTAL_SELECTOR)
+        already_on_results = (
+            copy_button.count()
+            and copy_button.is_visible()
+            and re.fullmatch(r"Copy result", copy_button_text, re.I) is not None
+            and final_total.count()
+            and final_total.is_visible()
+        )
+
+        # Store the quiz number whenever the page exposes it.
+        if issue_number:
+            db.save_issue_number(region, issue_number)
+            print(f"Boreen quiz: #{issue_number}")
+
+        # Record and skip an edition already showing its final result.
+        if already_on_results:
+            final_total_text = safe_inner_text(final_total, 1000)
+            final_total_value = score_value(final_total_text)
+            db.save_final_result(region, final_total_value, None)
+            print(f"Journey already completed: {final_total_value} miles (quiz #{issue_number or 'unknown'}).")
+            context.close()
+            if browser is not None:
+                browser.close()
+            return
+
         # Start or continue the journey automatically.
         if auto_start:
             start_button = page.locator(START_SELECTOR)
@@ -365,10 +398,20 @@ def run_journey(
             except PlaywrightTimeoutError:
                 print("Start button not found; checking whether a journey is already active.")
 
-        # Skip automation when the final results page is already open.
+        # Catch a final page that appeared during the start-button wait.
         completed_total = page.locator(FINAL_TOTAL_SELECTOR)
-        if completed_total.count() and completed_total.is_visible():
-            print(f"Journey already completed: {safe_inner_text(completed_total, 1000)} miles.")
+        completed_copy = page.locator(COPY_RESULT_SELECTOR)
+        completed_copy_text = safe_inner_text(completed_copy, 500) if completed_copy.count() else ""
+        if (
+            completed_total.count()
+            and completed_total.is_visible()
+            and completed_copy.count()
+            and completed_copy.is_visible()
+            and re.fullmatch(r"Copy result", completed_copy_text, re.I)
+        ):
+            completed_value = score_value(safe_inner_text(completed_total, 1000))
+            db.save_final_result(region, completed_value, None)
+            print(f"Journey already completed: {completed_value} miles (quiz #{issue_number or 'unknown'}).")
             context.close()
             if browser is not None:
                 browser.close()
