@@ -19,6 +19,7 @@ def connect() -> sqlite3.Connection:
             region TEXT NOT NULL,
             game_date TEXT NOT NULL,
             final_total INTEGER,
+            issue_number TEXT,
             completed INTEGER NOT NULL DEFAULT 0,
             score_matches INTEGER,
             PRIMARY KEY (region, game_date)
@@ -42,7 +43,24 @@ def connect() -> sqlite3.Connection:
         );
         """
     )
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(journeys)")}
+    if "issue_number" not in columns:
+        connection.execute("ALTER TABLE journeys ADD COLUMN issue_number TEXT")
     return connection
+
+
+def save_issue_number(
+    region: str,
+    issue_number: str,
+    game_date: str | None = None,
+) -> None:
+    """Store the Boreen quiz issue number for this daily edition."""
+    game_date = game_date or date.today().isoformat()
+    with connect() as connection:
+        connection.execute(
+            "UPDATE journeys SET issue_number = ? WHERE region = ? AND game_date = ?",
+            (issue_number, region, game_date),
+        )
 
 
 def ensure_journey(region: str, game_date: str | None = None) -> bool:
