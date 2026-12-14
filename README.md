@@ -79,7 +79,7 @@ py USA.py
 py test.py
 \`\`\`
 
-The first time a regional launcher is used, sign in if desired. Its Firefox profile is kept separately from the other editions. The test launcher does not use or alter those saved profiles. `All.py` runs England, Wales, Scotland, Ireland and USA automatically in sequence. It starts each journey and runs Firefox headlessly, without opening a browser window or requiring terminal input. Each region still uses its saved Firefox profile.
+The first time a regional launcher is used, sign in if desired. Its Firefox profile is kept separately from the other editions. The test launcher does not use or alter those saved profiles. `All.py` runs Ireland, England, Scotland, USA and Wales automatically in release order. It starts each journey and runs Firefox headlessly, without opening a browser window or requiring terminal input. Each region still uses its saved Firefox profile.
 
 ## Statistics and data
 
@@ -97,8 +97,8 @@ These files are excluded from Git.
 - The solver returns three candidates after internally considering a wider set.
 - Rarity and validity are AI estimates, not actual Boreen player statistics.
 - The 24-second safety limit is a conservative cutoff.
-- The score screen can appear after an accepted answer or a timeout; accepted answers are not always independently confirmed.
-- The automated launcher clicks the homepage start/continue button when available. It reads the `.hud-q` question counter to resume an interrupted journey and recognises the final `.total` score screen. Headless mode requires each regional Firefox profile to already have a valid login if the site requires one. Scores from questions completed before a resumed run are marked as unavailable unless they were captured in that run; the final cumulative total is still recorded.
+- A question result is marked confirmed when Boreen displays its score screen; missing earlier questions on a resumed daily journey are recorded as `code_error`.
+- The automated launcher clicks the homepage start/continue button when available. It reads the `.hud-q` question counter and uses the SQLite record for that region and date to recover missed questions. The final `.answers .qa` section is used to collect answer popularity and answer-count data. Headless mode requires each regional Firefox profile to already have a valid login if the site requires one.
 - Changes to Boreen's website may require selector updates.
 
 Check Boreen's terms before using automated submissions on the live service.
