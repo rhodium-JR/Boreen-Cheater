@@ -312,7 +312,7 @@ def print_journey_statistics(
 
     # Display the current journey summary.
     print(f"Total: {total} miles")
-    print(f"Average: {average:.2f} miles per question" if average is not None else "Average: unavailable because earlier scores are missing.")
+    print(f"Average question score: {average:.2f} miles per question" if average is not None else "Average question score: unavailable because earlier scores are missing.")
 
     # Query the database for all completed journeys in this edition.
     historical_average, historical_questions, historical_journeys = (
