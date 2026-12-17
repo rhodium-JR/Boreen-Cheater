@@ -314,35 +314,40 @@ def print_journey_statistics(
     print(f"Total: {total} miles")
     print(f"Average: {average:.2f} miles per question" if average is not None else "Average: unavailable because earlier scores are missing.")
 
-    # Read previous completed journeys when available.
-    if not JOURNEYS_PATH.exists():
-        print("Historical average: not available yet (first recorded journey).")
-        return
+    # Query the database for all completed journeys in this edition.
+    historical_average, historical_questions, historical_journeys = (
+        db.historical_question_average(region)
+    )
 
-    # Load previous journey totals, excluding the current run.
-    with JOURNEYS_PATH.open("r", newline="", encoding="utf-8") as file:
-        rows = list(csv.DictReader(file))
+    # Query the ten most recent completed journeys for this edition.
+    recent_average, recent_questions, recent_journeys = (
+        db.historical_question_average(region, journey_limit=10)
+    )
 
-    # Keep only valid historical totals.
-    historical_totals = []
-    for row in rows:
-        try:
-            if row.get("run_id") != current_run_id:
-                historical_totals.append(int(row["total_score"]))
-        except (KeyError, TypeError, ValueError):
-            continue
-
-    # Report the historical average and current difference.
-    if historical_totals:
-        historical_average = sum(historical_totals) / len(historical_totals)
-        difference = total - historical_average
+    # Display the historical average across every completed question.
+    if historical_average is not None:
         print(
-            f"Historical average: {historical_average:.2f} miles "
-            f"across {len(historical_totals)} previous journeys"
+            f"Historical average (all): {historical_average:.2f} miles per question "
+            f"across {historical_journeys} journeys ({historical_questions} questions)"
         )
-        print(f"Compared with history: {difference:+.2f} miles")
     else:
-        print("Historical average: not available yet.")
+        print("Historical average (all): not available yet.")
+
+    # Display the rolling average across the latest ten completed journeys.
+    if recent_average is not None:
+        print(
+            f"Historical average (last 10): {recent_average:.2f} miles per question "
+            f"across {recent_journeys} journeys ({recent_questions} questions)"
+        )
+    else:
+        print("Historical average (last 10): not available yet.")
+
+    # Compare today's question average with the all-time question average.
+    if average is not None and historical_average is not None:
+        print(
+            f"Today vs all-time: {average - historical_average:+.2f} "
+            "miles per question"
+        )
 
 def run_journey(
     boreen_url: str = BOREEN_URL,
