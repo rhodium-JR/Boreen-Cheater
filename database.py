@@ -202,3 +202,100 @@ def question_scores(region: str, game_date: str | None = None) -> dict[int, int]
             (region, game_date),
         ).fetchall()
     return {int(row["question_number"]): int(row["score"]) for row in rows}
+
+
+
+def daily_summary(game_date: str | None = None) -> dict[str, dict[str, Any]]:
+    """Return each edition's saved scores and final total for one day."""
+    game_date = game_date or date.today().isoformat()
+    with connect() as connection:
+        journeys = connection.execute(
+            """
+            SELECT region, final_total, completed, score_matches
+            FROM journeys
+            WHERE game_date = ?
+            ORDER BY region
+            """,
+            (game_date,),
+        ).fetchall()
+        summary = {}
+        for journey in journeys:
+            rows = connection.execute(
+                """
+                SELECT question_number, score
+                FROM questions
+                WHERE region = ? AND game_date = ?
+                ORDER BY question_number
+                """,
+                (journey["region"], game_date),
+            ).fetchall()
+            summary[journey["region"]] = {
+                "scores": {
+                    int(row["question_number"]): (
+                        int(row["score"]) if row["score"] is not None else None
+                    )
+                    for row in rows
+                },
+                "final_total": (
+                    int(journey["final_total"])
+                    if journey["final_total"] is not None else None
+                ),
+                "completed": bool(journey["completed"]),
+                "score_matches": journey["score_matches"],
+            }
+    return summary
+
+
+def historical_question_average(
+    region: str,
+    journey_limit: int | None = None,
+) -> tuple[float | None, int, int]:
+    """Return mean question score across all or the latest completed journeys."""
+    with connect() as connection:
+        if journey_limit is None:
+            rows = connection.execute(
+                """
+                SELECT q.score
+                FROM journeys AS j
+                JOIN questions AS q
+                  ON q.region = j.region AND q.game_date = j.game_date
+                WHERE j.region = ? AND j.completed = 1 AND q.score IS NOT NULL
+                """,
+                (region,),
+            ).fetchall()
+            journey_count = connection.execute(
+                "SELECT COUNT(*) FROM journeys WHERE region = ? AND completed = 1",
+                (region,),
+            ).fetchone()[0]
+        else:
+            rows = connection.execute(
+                """
+                SELECT q.score
+                FROM questions AS q
+                JOIN (
+                    SELECT game_date
+                    FROM journeys
+                    WHERE region = ? AND completed = 1
+                    ORDER BY game_date DESC
+                    LIMIT ?
+                ) AS recent
+                  ON recent.game_date = q.game_date
+                WHERE q.region = ? AND q.score IS NOT NULL
+                """,
+                (region, journey_limit, region),
+            ).fetchall()
+            journey_count = connection.execute(
+                """
+                SELECT COUNT(*) FROM (
+                    SELECT game_date
+                    FROM journeys
+                    WHERE region = ? AND completed = 1
+                    ORDER BY game_date DESC
+                    LIMIT ?
+                )
+                """,
+                (region, journey_limit),
+            ).fetchone()[0]
+    scores = [int(row["score"]) for row in rows]
+    average = sum(scores) / len(scores) if scores else None
+    return average, len(scores), int(journey_count)
