@@ -14,7 +14,7 @@ def print_daily_summary() -> None:
     combined_regions = 0
 
     # Print a clear heading for the daily report.
-    print("\\n" + "=" * 58)
+    print("\n" + "=" * 58)
     print("                    DAILY SCORE SUMMARY")
     print("=" * 58)
 
@@ -27,7 +27,7 @@ def print_daily_summary() -> None:
 
         # Report editions that did not produce a database entry.
         if result is None:
-            print(f"\\n{region_name}: no result recorded")
+            print(f"\n{region_name}: no result recorded")
             continue
 
         # Read the seven saved question scores.
@@ -43,7 +43,7 @@ def print_daily_summary() -> None:
         average = total / 7 if len(known_scores) == 7 else None
 
         # Print the edition's individual question scores.
-        print(f"\\n{region_name}")
+        print(f"\n{region_name}")
         for number, score in enumerate(score_values, start=1):
             score_text = f"{score} miles" if score is not None else "not recorded"
             print(f"  Q{number}: {score_text}")
@@ -66,7 +66,7 @@ def print_daily_summary() -> None:
             print("  WARNING: recorded question scores do not match final total.")
 
     # Print the combined total across completed regional editions.
-    print("\\n" + "-" * 58)
+    print("\n" + "-" * 58)
     if combined_regions:
         print(
             f"Combined total: {combined_total} miles "
@@ -88,7 +88,7 @@ def main() -> None:
         region_name = REGIONS[region_key]["name"]
 
         # Announce the next edition.
-        print(f"\\n{'=' * 50}")
+        print(f"\n{'=' * 50}")
         print(f"Starting {region_name} ({index + 1}/{len(region_order)})")
         print("The journey will start automatically in headless mode.")
 
@@ -99,7 +99,7 @@ def main() -> None:
     print_daily_summary()
 
     # Confirm that the sequence has ended.
-    print("\\nAll requested editions have been processed.")
+    print("\nAll requested editions have been processed.")
 
 
 if __name__ == "__main__":
