@@ -11,6 +11,8 @@ import json
 import random
 import sqlite3
 import time
+from itertools import combinations
+from statistics import median
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -56,8 +58,9 @@ def sample_questions(count: int, regions: list[str] | None = None, seed: int = 1
     return result
 
 
-def sample_journeys(count: int, regions: list[str] | None = None, seed: int = 17) -> list[tuple[str, int]]:
-    """Select whole successful journeys in a reproducible regional round robin."""
+def sample_journeys(count: int, regions: list[str] | None = None, seed: int = 17,
+                    latter_half: bool = True) -> list[tuple[str, int]]:
+    """Select complete journeys evenly by region, favouring later archive rows."""
     with archive_database.connect() as db:
         sql = "SELECT region,journey_number FROM archive_journeys WHERE scrape_status='success'"
         args = []
@@ -71,13 +74,21 @@ def sample_journeys(count: int, regions: list[str] | None = None, seed: int = 17
     for row in rows:
         groups[row[0]].append(row)
     for group in groups.values():
+        group.sort(key=lambda item: item[1])
+        if latter_half:
+            group = group[len(group)//2:]
+        groups[group[0][0] if group else ""] = group
+    groups.pop("", None)
+    for group in groups.values():
         randomizer.shuffle(group)
     chosen = []
     keys = sorted(groups)
-    while len(chosen) < count and any(groups.values()):
-        for key in keys:
-            if groups[key] and len(chosen) < count:
-                chosen.append(groups[key].pop())
+    if keys:
+        quota, remainder = divmod(count, len(keys))
+        for index, key in enumerate(keys):
+            for _ in range(quota + (index < remainder)):
+                if groups[key]:
+                    chosen.append(groups[key].pop())
     return chosen
 
 
@@ -86,8 +97,9 @@ def first_accepted_score(candidates: list[str], accepted: dict[str, int]) -> dic
     for position, candidate in enumerate(candidates, 1):
         key = normalise_answer(candidate)
         if key in accepted:
-            return {"score": accepted[key], "accepted_position": position, "unmatched": False}
-    return {"score": 0, "accepted_position": None, "unmatched": True}
+            return {"score": accepted[key], "accepted_position": position, "unmatched": False,
+                    "accepted_candidate": candidate}
+    return {"score": 0, "accepted_position": None, "unmatched": True, "accepted_candidate": None}
 
 
 def score_candidates(question_id: int, candidates: list[str]) -> dict:
@@ -117,27 +129,59 @@ def _load_completed(path: Path) -> set[tuple[int, str]]:
 
 def run(args: argparse.Namespace) -> dict:
     strategies = args.strategies or ["baseline", "reasoning", "historical", "combined"]
-    selected_journeys = sample_journeys(args.journeys, args.regions, args.seed) if args.journeys else None
+    selected_journeys = sample_journeys(args.journeys, args.regions, args.seed, not args.full_archive) if args.journeys else None
     questions = sample_questions(args.questions, args.regions, args.seed)
     if selected_journeys:
         wanted = set(selected_journeys)
         questions = [q for q in sample_questions(10**9, args.regions, args.seed)
                      if (q["region"], q["journey_number"]) in wanted]
+        if args.journeys == 20 and (len(questions) != 140 or Counter(region for region, _ in selected_journeys) != Counter({"England": 4, "Ireland": 4, "Scotland": 4, "Wales": 4, "USA": 4})):
+            raise ValueError(f"Requested 20-journey all-region benchmark but archive yielded {len(questions)} questions and {len(selected_journeys)} journeys")
     completed_before = _load_completed(args.output / "results.jsonl")
     planned = sum((q["question_id"], s) not in completed_before
                   for q in questions for s in strategies)
-    estimated_cost = planned * (args.max_input_tokens * args.input_rate + args.max_output_tokens * args.output_rate) / 1_000_000
+    per_call_reserve = (args.max_input_tokens * args.input_rate + args.max_output_tokens * args.output_rate) / 1_000_000
+    estimated_cost = planned * per_call_reserve
+    result_file = args.output / "results.jsonl"
+    selected_ids = {q["question_id"] for q in questions}
+    prior_rows = []
+    if result_file.exists():
+        prior_rows = [json.loads(line) for line in result_file.read_text(encoding="utf-8").splitlines()
+                      if line.strip()]
+    prior_completed = [row for row in prior_rows if row.get("question_id") in selected_ids
+                       and row.get("strategy") in strategies and row.get("status") == "complete"]
+    prior_attempts = [row for row in prior_rows if row.get("question_id") in selected_ids
+                      and row.get("strategy") in strategies
+                      and row.get("status") in ("complete", "failed_response")]
+    prior_cost = sum((row.get("estimated_cost_usd") if row.get("estimated_cost_usd") is not None
+                      else row.get("cost_reserved_usd", 0)) or 0 for row in prior_attempts)
+    retry_keys = set()
+    if args.retry_failed_limit:
+        retry_keys = list(dict.fromkeys(
+            (row["question_id"], row["strategy"])
+            for row in prior_rows if row.get("question_id") in selected_ids
+            and row.get("strategy") in strategies and row.get("status") == "failed_response"
+            and (row["question_id"], row["strategy"]) not in completed_before
+        ))[:args.retry_failed_limit]
+        retry_keys = set(retry_keys)
+        planned = len(retry_keys)
+        estimated_cost = planned * per_call_reserve
     worst_cost = 0.0
     if args.execute:
-        if args.max_calls is None or args.max_calls < planned:
-            raise ValueError(f"--execute requires --max-calls >= {planned} planned calls")
+        if args.max_calls is None or args.max_calls < planned + len(prior_attempts):
+            raise ValueError(f"--execute requires --max-calls >= {planned + len(prior_attempts)} total planned plus previously attempted calls")
         if args.input_rate is None or args.output_rate is None or args.max_budget is None:
             raise ValueError("API execution requires pricing rates and --max-budget")
-        worst_cost = planned * (args.max_input_tokens * args.input_rate + args.max_output_tokens * args.output_rate) / 1_000_000
+        worst_cost = prior_cost + planned * per_call_reserve
         if worst_cost > args.max_budget:
             raise ValueError(f"Configured worst-case estimate ${worst_cost:.4f} exceeds budget ${args.max_budget:.4f}")
     args.output.mkdir(parents=True, exist_ok=True)
-    result_file = args.output / "results.jsonl"
+    if selected_journeys:
+        manifest = {"seed": args.seed, "regions": args.regions or ["England", "Ireland", "Scotland", "Wales", "USA"],
+                    "journeys": [{"region": region, "journey_number": journey} for region, journey in selected_journeys],
+                    "strategies": strategies, "questions": len(questions), "historical_cutoff": "strictly before each target game's date",
+                    "model": args.model, "reasoning": args.reasoning}
+        (args.output / "sample_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     completed = _load_completed(result_file)
     retrieval_times = []
     usage_total = {"input_tokens": 0, "output_tokens": 0, "estimated_cost_usd": 0.0}
@@ -149,28 +193,45 @@ def run(args: argparse.Namespace) -> dict:
                                             args.low_candidates, args.associated_candidates))
         retrieval_times.append(evidence["retrieval_seconds"])
         for strategy in strategies:
-            if (item["question_id"], strategy) in completed:
+            if (item["question_id"], strategy) in completed or (args.retry_failed_limit and (item["question_id"], strategy) not in retry_keys):
                 continue
             row = {"question_id": item["question_id"], "region": item["region"], "category": item["category"],
                    "journey_number": item["journey_number"], "cutoff_date": item["game_date"], "maximum_score": item["maximum_score"], "strategy": strategy,
                    "model": args.model, "reasoning": args.reasoning, "prompt_version": PROMPT_VERSION,
                    "status": "not_run_dry_run", "retrieval_seconds": evidence["retrieval_seconds"],
                    "candidates": [], "score": None}
+            row["strategy_prompt_version"] = {
+                "baseline": "production-prompt-v1", "reasoning": "production-prompt-v1",
+                "historical": "production-prompt-plus-history-v1", "combined": "adaptive-prompt-plus-history-v1",
+            }.get(strategy, PROMPT_VERSION)
             if args.execute:
+                if prior_cost + usage_total["estimated_cost_usd"] + per_call_reserve > args.max_budget:
+                    raise RuntimeError("Stopped before the next API request because its reserved worst-case cost would exceed --max-budget")
                 import ai_solver
                 effort = "medium" if strategy in ("reasoning", "combined") else args.reasoning
                 historical = strategy in ("historical", "combined")
                 improved = strategy == "combined"
                 evidence_arg = evidence_text(evidence) if historical else ""
                 call_started = time.perf_counter()
-                generated = ai_solver.generate_candidates(
-                    item["question_text"], item["acceptance_rule"] or "", item["region"],
-                    reasoning_effort=effort, additional_evidence=evidence_arg,
-                    experimental_prompt=improved,
-                    return_metadata=True,
-                    model=args.model,
-                    max_output_tokens=args.max_output_tokens,
-                )
+                try:
+                    generated = ai_solver.generate_candidates(
+                        item["question_text"], item["acceptance_rule"] or "", item["region"],
+                        reasoning_effort=effort, additional_evidence=evidence_arg,
+                        experimental_prompt=improved,
+                        return_metadata=True,
+                        model=args.model,
+                        max_output_tokens=args.max_output_tokens,
+                    )
+                except Exception as error:
+                    row.update(status="failed_response", response_seconds=time.perf_counter()-call_started,
+                               generation_error=f"{type(error).__name__}: {error}",
+                               token_usage=None, estimated_cost_usd=None,
+                               cost_reserved_usd=per_call_reserve)
+                    with result_file.open("a", encoding="utf-8") as file:
+                        file.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    prior_cost += per_call_reserve
+                    print(f"Failed response | {item['region']} #{item['journey_number']:03} Q{item['question_number']} | {strategy} | reserved ${prior_cost:.4f}; saved for resume", flush=True)
+                    continue
                 response_seconds = time.perf_counter() - call_started
                 answers = [candidate["answer"] for candidate in generated["candidates"]]
                 scored = score_candidates(item["question_id"], answers)
@@ -182,9 +243,19 @@ def run(args: argparse.Namespace) -> dict:
                 row.update(status="complete", reasoning=effort, candidates=answers,
                            result=scored, response_seconds=response_seconds,
                            token_usage={"input": input_tokens, "output": output_tokens}, estimated_cost_usd=cost)
+                row["historical_question_contexts"] = [
+                    {"region": q["region"], "journey_number": q["journey_number"],
+                     "question_text": q["question_text"]}
+                    for q in evidence["question_matches"]
+                ] if historical else []
+                row["historical_evidence_answers"] = [
+                    answer["answer"] for answer in evidence["high_scoring_candidates"] + evidence["associated_candidates"]
+                ] if historical else []
                 observations.append({**row, **scored})
                 with result_file.open("a", encoding="utf-8") as file:
                     file.write(json.dumps(row, ensure_ascii=False) + "\n")
+                print(f"Completed {len(completed) + 1}/{planned + len(completed_before)} | {item['region']} #{item['journey_number']:03} Q{item['question_number']} | {strategy} | {scored['score']} points | {response_seconds:.1f}s | ${usage_total['estimated_cost_usd'] + prior_cost:.4f}", flush=True)
+                completed.add((item["question_id"], strategy))
     if result_file.exists():
         selected_ids = {item["question_id"] for item in questions}
         selected_strategy_set = set(strategies)
@@ -192,54 +263,140 @@ def run(args: argparse.Namespace) -> dict:
                         if line.strip()]
         observations = [row for row in observations if row.get("question_id") in selected_ids
                         and row.get("strategy") in selected_strategy_set and row.get("status") == "complete"]
+        observations = [{**row, **(row.get("result") or {})} for row in observations]
     completed_rows = [r for r in observations if r.get("status") == "complete"]
+    final_rows = ([json.loads(line) for line in result_file.read_text(encoding="utf-8").splitlines()
+                   if line.strip()] if result_file.exists() else [])
+    all_failed_response_rows = [row for row in final_rows if row.get("question_id") in selected_ids
+                                and row.get("strategy") in strategies and row.get("status") == "failed_response"]
+    complete_keys = {(row["question_id"], row["strategy"]) for row in completed_rows}
+    unresolved_failed_keys = {(row["question_id"], row["strategy"]) for row in all_failed_response_rows
+                              if (row["question_id"], row["strategy"]) not in complete_keys}
+    failed_response_rows = [row for row in all_failed_response_rows
+                            if (row["question_id"], row["strategy"]) in unresolved_failed_keys]
     durations = sorted(r["response_seconds"] for r in completed_rows)
     def percentile(p):
         return durations[min(len(durations)-1, int((len(durations)-1)*p))] if durations else None
-    summary = {"completed_api_questions": len(completed_rows), "average_question_score":
-               sum(r["score"] for r in completed_rows)/len(completed_rows) if completed_rows else None,
-               "score_distribution": dict(Counter(r["score"] for r in completed_rows)),
-               "100_rate": sum(r["score"] == 100 for r in completed_rows)/len(completed_rows) if completed_rows else None,
-               "75_plus_rate": sum(r["score"] >= 75 for r in completed_rows)/len(completed_rows) if completed_rows else None,
-               "40_or_lower_rate": sum(r["score"] <= 40 for r in completed_rows)/len(completed_rows) if completed_rows else None,
-               "unmatched_rate": sum(r["unmatched"] for r in completed_rows)/len(completed_rows) if completed_rows else None,
-               "first_candidate_acceptance_rate": sum(r.get("accepted_position") == 1 for r in completed_rows)/len(completed_rows) if completed_rows else None,
-               "average_accepted_position": (sum(r["accepted_position"] for r in completed_rows if r.get("accepted_position"))/
-                                             sum(bool(r.get("accepted_position")) for r in completed_rows)) if any(r.get("accepted_position") for r in completed_rows) else None,
-               "average_fraction_of_question_maximum": (sum(r["score"]/r["maximum_score"] for r in completed_rows if r.get("maximum_score"))/
-                                                         sum(bool(r.get("maximum_score")) for r in completed_rows)) if any(r.get("maximum_score") for r in completed_rows) else None,
-               "response_seconds_average": sum(durations)/len(durations) if durations else None,
-               "response_seconds_max": max(durations) if durations else None,
-               "response_seconds_p50": percentile(.5), "response_seconds_p95": percentile(.95)}
-    for dimension in ("region", "category"):
-        grouped = defaultdict(list)
-        for row in completed_rows:
-            grouped[row.get(dimension) or "uncategorised"].append(row)
-        summary[f"by_{dimension}"] = {key: {"questions": len(values),
-            "average_score": sum(value["score"] for value in values)/len(values),
-            "100_rate": sum(value["score"] == 100 for value in values)/len(values),
-            "75_plus_rate": sum(value["score"] >= 75 for value in values)/len(values),
-            "40_or_lower_rate": sum(value["score"] <= 40 for value in values)/len(values),
-            "unmatched_rate": sum(value["unmatched"] for value in values)/len(values)}
-            for key, values in grouped.items()}
+    def metric_block(values):
+        times = sorted(row["response_seconds"] for row in values)
+        def qtile(fraction):
+            return times[int((len(times)-1)*fraction)] if times else None
+        accepted = [row["accepted_position"] for row in values if row.get("accepted_position")]
+        return {"questions": len(values),
+                "average_question_score": sum(r["score"] for r in values)/len(values) if values else None,
+                "score_distribution": dict(Counter(r["score"] for r in values)),
+                "100_count": sum(r["score"] == 100 for r in values),
+                "100_percentage": 100*sum(r["score"] == 100 for r in values)/len(values) if values else None,
+                "75_plus_percentage": 100*sum(r["score"] >= 75 for r in values)/len(values) if values else None,
+                "40_or_lower_percentage": 100*sum(r["score"] <= 40 for r in values)/len(values) if values else None,
+                "unmatched_rate": sum(r["unmatched"] for r in values)/len(values) if values else None,
+                "first_candidate_acceptance_rate": sum(r.get("accepted_position") == 1 for r in values)/len(values) if values else None,
+                "average_accepted_position": sum(accepted)/len(accepted) if accepted else None,
+                "average_fraction_of_question_maximum": sum(r["score"]/r["maximum_score"] for r in values if r.get("maximum_score"))/sum(bool(r.get("maximum_score")) for r in values) if any(r.get("maximum_score") for r in values) else None,
+                "response_seconds_average": sum(times)/len(times) if times else None,
+                "response_seconds_median": median(times) if times else None, "response_seconds_p95": qtile(.95),
+                "response_over_10_seconds": sum(t > 10 for t in times),
+                "response_over_15_seconds": sum(t > 15 for t in times),
+                "response_over_20_seconds": sum(t > 20 for t in times),
+                "actual_api_cost_usd": sum(r.get("estimated_cost_usd") or 0 for r in values)}
+    by_strategy_rows = {strategy: [row for row in completed_rows if row["strategy"] == strategy]
+                        for strategy in strategies}
+    summary = {"by_strategy": {strategy: metric_block(values) for strategy, values in by_strategy_rows.items()}}
+    for strategy, strategy_rows in by_strategy_rows.items():
+        for dimension in ("region", "category"):
+            grouped = defaultdict(list)
+            for row in strategy_rows:
+                grouped[row.get(dimension) or "uncategorised"].append(row)
+            summary["by_strategy"][strategy][f"by_{dimension}"] = {
+                key: metric_block(values) for key, values in grouped.items()}
+    baseline = {row["question_id"]: row for row in by_strategy_rows.get("baseline", [])}
+    summary["paired_vs_baseline"] = {}
+    for strategy, values in by_strategy_rows.items():
+        matched = [(baseline[row["question_id"]], row) for row in values if row["question_id"] in baseline]
+        summary["paired_vs_baseline"][strategy] = {"paired_questions": len(matched),
+            "average_score_difference": sum(current["score"]-base["score"] for base,current in matched)/len(matched) if matched else None,
+            "improved_questions": sum(current["score"] > base["score"] for base,current in matched),
+            "reduced_questions": sum(current["score"] < base["score"] for base,current in matched),
+            "prevented_unmatched": sum(base["unmatched"] and not current["unmatched"] for base,current in matched),
+            "introduced_unmatched": sum(not base["unmatched"] and current["unmatched"] for base,current in matched)}
+    summary["paired_strategy_comparisons"] = {}
+    for left_name, right_name in combinations(strategies, 2):
+        left_rows = {row["question_id"]: row for row in by_strategy_rows[left_name]}
+        pairs = [(left_rows[row["question_id"]], row) for row in by_strategy_rows[right_name]
+                 if row["question_id"] in left_rows]
+        summary["paired_strategy_comparisons"][f"{left_name}__vs__{right_name}"] = {
+            "paired_questions": len(pairs),
+            "average_score_difference_right_minus_left": sum(right["score"]-left["score"] for left,right in pairs)/len(pairs) if pairs else None,
+            "right_strategy_improved": sum(right["score"] > left["score"] for left,right in pairs),
+            "right_strategy_reduced": sum(right["score"] < left["score"] for left,right in pairs),
+            "right_prevented_unmatched": sum(left["unmatched"] and not right["unmatched"] for left,right in pairs),
+            "right_introduced_unmatched": sum(not left["unmatched"] and right["unmatched"] for left,right in pairs)}
     if selected_journeys and completed_rows:
-        journey_scores = defaultdict(int)
+        journey_rows = defaultdict(list)
         for row in completed_rows:
-            journey_scores[(row["strategy"], row["region"], row["journey_number"])] += row["score"]
+            journey_rows[(row["strategy"], row["region"], row["journey_number"])].append(row)
         per_strategy = defaultdict(list)
-        for (strategy, _region, _journey), score in journey_scores.items():
-            per_strategy[strategy].append(score)
+        for (strategy, _region, _journey), values in journey_rows.items():
+            if len(values) == 7:
+                per_strategy[strategy].append({"score": sum(row["score"] for row in values),
+                                               "maximum": sum(row["maximum_score"] for row in values)})
         summary["observed_complete_journey_scores"] = {strategy: {
-            "journeys": len(scores), "average": sum(scores)/len(scores),
-            "625_plus_rate": sum(score >= 625 for score in scores)/len(scores),
-            "650_plus_rate": sum(score >= 650 for score in scores)/len(scores),
-            "675_plus_rate": sum(score >= 675 for score in scores)/len(scores),
-            "700_rate": sum(score >= 700 for score in scores)/len(scores)}
+            "journeys": len(scores), "average": sum(row["score"] for row in scores)/len(scores) if scores else None,
+            "median": median([row["score"] for row in scores]) if scores else None,
+            "minimum": min(row["score"] for row in scores) if scores else None,
+            "maximum": max(row["score"] for row in scores) if scores else None,
+            "average_fraction_of_maximum": sum(row["score"]/row["maximum"] for row in scores if row["maximum"])/sum(bool(row["maximum"]) for row in scores) if any(row["maximum"] for row in scores) else None,
+            **{f"{threshold}_count": sum(row["score"] >= threshold for row in scores)
+               for threshold in (625, 650, 675, 700)},
+            **{f"{threshold}_percentage": 100*sum(row["score"] >= threshold for row in scores)/len(scores) if scores else None
+               for threshold in (625, 650, 675, 700)}}
             for strategy, scores in per_strategy.items()}
-    return {"questions": len(questions), "strategies": strategies, "planned_api_calls": planned,
-            "worst_case_estimated_cost_usd": round(estimated_cost, 6), "usage": usage_total, "summary": summary,
-            "dry_run": True, "retrieval_average_seconds": sum(retrieval_times)/len(retrieval_times) if retrieval_times else 0,
+    examples = {"improved_score": [], "reduced_score": [], "prevented_unmatched": [],
+                "introduced_unsuitable_answer": [], "reused_historical_answer_different_context": []}
+    for strategy in ("historical", "combined"):
+        by_question = {row["question_id"]: row for row in by_strategy_rows.get(strategy, [])}
+        for question_id, historical_row in by_question.items():
+            base = baseline.get(question_id)
+            if not base:
+                continue
+            sample = {"question_id": question_id, "region": historical_row["region"],
+                      "journey_number": historical_row["journey_number"], "strategy": strategy,
+                      "baseline_score": base["score"], "historical_score": historical_row["score"],
+                      "baseline_candidates": base.get("candidates"), "historical_candidates": historical_row.get("candidates")}
+            if historical_row["score"] > base["score"] and len(examples["improved_score"]) < 10: examples["improved_score"].append(sample)
+            if historical_row["score"] < base["score"] and len(examples["reduced_score"]) < 10: examples["reduced_score"].append(sample)
+            if base["unmatched"] and not historical_row["unmatched"] and len(examples["prevented_unmatched"]) < 10: examples["prevented_unmatched"].append(sample)
+            if historical_row["score"] < base["score"] and len(examples["introduced_unsuitable_answer"]) < 10: examples["introduced_unsuitable_answer"].append(sample)
+            accepted = normalise(historical_row.get("result", {}).get("accepted_candidate", ""))
+            contexts = historical_row.get("historical_question_contexts", [])
+            evidence_answers = {normalise(answer) for answer in historical_row.get("historical_evidence_answers", [])}
+            different_contexts = [context for context in contexts
+                                  if normalise(context["question_text"]) != normalise(
+                                      next((q["question_text"] for q in questions if q["question_id"] == question_id), ""))]
+            if historical_row["score"] > 0 and accepted in evidence_answers and different_contexts and len(examples["reused_historical_answer_different_context"]) < 10:
+                sample["historical_question_contexts"] = different_contexts
+                sample["accepted_candidate"] = historical_row["result"].get("accepted_candidate")
+                examples["reused_historical_answer_different_context"].append(sample)
+    total_input_tokens = sum((row.get("token_usage") or {}).get("input") or 0 for row in completed_rows)
+    total_output_tokens = sum((row.get("token_usage") or {}).get("output") or 0 for row in completed_rows)
+    successful_cost = sum(row.get("estimated_cost_usd", 0) or 0 for row in completed_rows)
+    failed_reserved = sum(row.get("cost_reserved_usd", 0) or 0 for row in all_failed_response_rows)
+    usage_total = {"input_tokens": total_input_tokens, "output_tokens": total_output_tokens,
+                   "successful_response_cost_usd": successful_cost,
+                   "failed_response_reserved_upper_bound_usd": failed_reserved,
+                   "total_cost_upper_bound_usd": successful_cost + failed_reserved}
+    report = {"questions": len(questions), "strategies": strategies, "planned_api_calls": planned,
+            "worst_case_estimated_cost_usd": round(prior_cost + estimated_cost, 6), "usage": usage_total, "summary": summary,
+            "successful_response_cost_usd": successful_cost,
+            "unresolved_failed_response_pairs": len(unresolved_failed_keys),
+            "failed_response_attempt_count": len(all_failed_response_rows),
+            "failed_response_reserved_upper_bound_usd": failed_reserved,
+            "examples": examples,
+            "selected_journeys": [{"region": region, "journey_number": journey} for region,journey in selected_journeys] if selected_journeys else [],
+            "dry_run": not args.execute, "retrieval_average_seconds": sum(retrieval_times)/len(retrieval_times) if retrieval_times else 0,
             "retrieval_max_seconds": max(retrieval_times, default=0), "output": str(result_file)}
+    (args.output / "summary.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    return report
 
 
 def main() -> None:
@@ -250,6 +407,7 @@ def main() -> None:
     parser.add_argument("--regions", nargs="*", choices=["England", "Ireland", "Scotland", "Wales", "USA"])
     parser.add_argument("--strategies", nargs="+", choices=STRATEGIES)
     parser.add_argument("--seed", type=int, default=17)
+    parser.add_argument("--full-archive", action="store_true", help="Sample from both halves of each regional archive")
     parser.add_argument("--model", default="gpt-6-luna")
     parser.add_argument("--reasoning", default="low")
     parser.add_argument("--historical-questions", type=int, default=5)
@@ -264,6 +422,8 @@ def main() -> None:
     parser.add_argument("--output-rate", type=float, default=0.50, help="USD per million output tokens; default is current GPT-6 Luna standard rate")
     parser.add_argument("--max-input-tokens", type=int, default=3000)
     parser.add_argument("--max-output-tokens", type=int, default=500)
+    parser.add_argument("--retry-failed-limit", type=int, default=0,
+                        help="Retry at most this many previously failed response pairs (counts against --max-calls)")
     args = parser.parse_args()
     result = run(args)
     print(json.dumps(result, indent=2))

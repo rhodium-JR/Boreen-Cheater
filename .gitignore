@@ -13,6 +13,7 @@ __pycache__/
 data/*.csv
 data/archive.db
 data/archive.db-*
+data/benchmarks/
 data/firefox-profile/
 *.log
 

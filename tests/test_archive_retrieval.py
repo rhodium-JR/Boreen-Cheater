@@ -46,7 +46,7 @@ class RetrievalBenchmarkTests(unittest.TestCase):
         self.assertEqual([], retrieve("Name a mammal")["question_matches"])
 
     def test_first_accepted_scoring_and_unmatched_status(self):
-        self.assertEqual({"score": 25, "accepted_position": 2, "unmatched": False},
+        self.assertEqual({"score": 25, "accepted_position": 2, "unmatched": False, "accepted_candidate": "Lion"},
                          benchmark_solver.first_accepted_score(["wrong", "Lion"], {"lion": 25}))
         self.assertTrue(benchmark_solver.first_accepted_score(["Unknown"], {"lion": 25})["unmatched"])
 
@@ -56,6 +56,14 @@ class RetrievalBenchmarkTests(unittest.TestCase):
         self.assertEqual([(x["question_id"], x["region"]) for x in first],
                          [(x["question_id"], x["region"]) for x in second])
         self.assertGreaterEqual(len({x["region"] for x in first}), 2)
+
+    def test_journey_sampling_is_even_by_region_and_latter_half(self):
+        journeys = benchmark_solver.sample_journeys(10, seed=3)
+        counts = {}
+        for region, number in journeys:
+            counts[region] = counts.get(region, 0) + 1
+        self.assertLessEqual(max(counts.values()) - min(counts.values()), 1)
+        self.assertEqual(2, len(journeys))
 
     def test_resume_only_skips_completed_calls(self):
         output = Path(self.temp.name) / "results.jsonl"
