@@ -28,7 +28,13 @@ def generate_candidates(
     rule: str,
     region: str = "England",
     count: int = 3,
-) -> list[dict[str, str]]:
+    reasoning_effort: str = "low",
+    additional_evidence: str = "",
+    experimental_prompt: bool = False,
+    return_metadata: bool = False,
+    model: str = "gpt-6-luna",
+    max_output_tokens: int = 500,
+) -> list[dict[str, str]] | dict:
     """Generate concise answers, prioritising rarity without sacrificing validity."""
     # Create the OpenAI client.
     client = get_client()
@@ -120,11 +126,25 @@ Popularity is an informed estimate, not measured Boreen data. Keep reasons brief
 Prioritise a fast, decisive answer over exhaustive analysis.
 """
 
+    # Optional benchmark-only additions; defaults preserve the production prompt.
+    if experimental_prompt:
+        prompt += """
+Experimental selection guidance:
+- Prioritise acceptance likelihood before rarity.
+- Consider the question type and its acceptance rule; explore unexpected valid associations.
+- For finite answer sets, look beyond the best-known members.
+- Generate candidates independently rather than copying historical examples.
+- Rank by expected score and acceptance likelihood, keeping answers concise.
+"""
+    if additional_evidence:
+        prompt += "\n" + additional_evidence + "\nTreat historical examples as evidence, not guarantees.\n"
+
     # Request a JSON-formatted candidate list.
     response = client.responses.create(
-        model="gpt-6-luna",
+        model=model,
         input=prompt,
-        reasoning={"effort": "low"},
+        reasoning={"effort": reasoning_effort},
+        max_output_tokens=max_output_tokens,
     )
 
     # Parse the model's structured text response.
@@ -145,4 +165,9 @@ Prioritise a fast, decisive answer over exhaustive analysis.
         )
 
     # Return the ranked candidates.
+    if return_metadata:
+        usage = getattr(response, "usage", None)
+        return {"candidates": candidates,
+                "input_tokens": getattr(usage, "input_tokens", None),
+                "output_tokens": getattr(usage, "output_tokens", None)}
     return candidates

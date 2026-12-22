@@ -1,0 +1,68 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import archive_database
+import benchmark_solver
+from archive_retrieval import retrieve
+
+
+def question(text, rule, answers, number):
+    return {"question_number": number, "category": "Animals", "question_text": text,
+            "acceptance_rule": rule, "maximum_score": max(a["score"] for a in answers),
+            "answer_count": len(answers), "answers": [{"answer_text": a["text"],
+            "normalised_answer": a["text"].casefold(), "score": a["score"]} for a in answers]}
+
+
+class RetrievalBenchmarkTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.temp.name) / "archive.db"
+        self.path_patch = patch.object(archive_database, "DB_PATH", self.db_path)
+        self.path_patch.start()
+        archive_database.initialise()
+        archive_database.save_journey("England", 1, "2025-01-01", "x", 100, [question(
+            "Name a mammal", "Any mammal", [{"text": "Otter", "score": 100}, {"text": "Lion", "score": 25}], 1)])
+        archive_database.save_journey("Scotland", 1, "2025-01-02", "x", 100, [question(
+            "Name a mammal", "Any mammal", [{"text": "Otter", "score": 100}, {"text": "Seal", "score": 75}], 1)])
+        archive_database.save_journey("England", 2, "2025-01-03", "x", 100, [question(
+            "Name a mammal", "Any mammal", [{"text": "Otter", "score": 100}], 1)])
+
+    def tearDown(self):
+        self.path_patch.stop()
+        self.temp.cleanup()
+
+    def test_exact_question_region_ranking_and_cutoff(self):
+        result = retrieve("Name a mammal", "Any mammal", "England", cutoff_date="2025-01-03",
+                          exclude_journey=("England", 2))
+        self.assertTrue(result["question_matches"][0]["exact_match"])
+        self.assertEqual({q["region"] for q in result["question_matches"]}, {"England", "Scotland"})
+        self.assertIn("Otter", [x["answer"] for x in result["high_scoring_candidates"]])
+        self.assertEqual({"England"}, {q["region"] for q in retrieve("Name a mammal", "Any mammal", cutoff_date="2025-01-02")["question_matches"]})
+
+    def test_missing_cutoff_returns_no_future_evidence(self):
+        self.assertEqual([], retrieve("Name a mammal")["question_matches"])
+
+    def test_first_accepted_scoring_and_unmatched_status(self):
+        self.assertEqual({"score": 25, "accepted_position": 2, "unmatched": False},
+                         benchmark_solver.first_accepted_score(["wrong", "Lion"], {"lion": 25}))
+        self.assertTrue(benchmark_solver.first_accepted_score(["Unknown"], {"lion": 25})["unmatched"])
+
+    def test_sampling_is_reproducible_and_stratified(self):
+        first = benchmark_solver.sample_questions(3, seed=7)
+        second = benchmark_solver.sample_questions(3, seed=7)
+        self.assertEqual([(x["question_id"], x["region"]) for x in first],
+                         [(x["question_id"], x["region"]) for x in second])
+        self.assertGreaterEqual(len({x["region"] for x in first}), 2)
+
+    def test_resume_only_skips_completed_calls(self):
+        output = Path(self.temp.name) / "results.jsonl"
+        output.write_text(json.dumps({"question_id": 1, "strategy": "baseline", "status": "complete"}) + "\n" +
+                          json.dumps({"question_id": 2, "strategy": "baseline", "status": "not_run_dry_run"}) + "\n")
+        self.assertEqual({(1, "baseline")}, benchmark_solver._load_completed(output))
+
+
+if __name__ == "__main__":
+    unittest.main()

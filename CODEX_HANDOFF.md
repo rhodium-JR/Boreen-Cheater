@@ -90,3 +90,10 @@ py -m compileall -q .
 3. Review top answer associations and related-question candidates before treating them as retrieval signals; overlap does not establish semantic meaning.
 4. Rebuild or export manually with `py archive_analysis.py --force` or `--export-dir` when inspecting results.
 5. Decide and document whether `code_error` zeros should count in existing personal historical averages; do not silently change that calculation.
+
+## Historical retrieval and benchmark work
+- Added `archive_retrieval.py` with date-cutoff filtering against original archive rows, exact/normalised question matches, lightweight token similarity, regional context, score-ranked candidates, low-score evidence, and bounded co-occurrence expansion. Missing cutoff means no evidence. Benchmark retrieval excludes its target journey.
+- Added `benchmark_solver.py`: reproducible stratified question sampling, first-accepted candidate scoring, JSONL resume, question-level metrics, and dry-run call/cost estimates. No paid calls were launched. API execution is explicit and bounded by calls, budget and token caps.
+- `ai_solver.generate_candidates` gained opt-in experimental reasoning/evidence/prompt/model/usage options; its default path is unchanged.
+- Local dry-run sample: 10 questions × 4 strategies = 40 planned calls; observed retrieval average 0.053s and max 0.102s. At configured caps of 3,000 input and 500 output tokens per call, GPT-6 Luna standard pricing ($0.10/$0.50 per million) estimates a $0.022 worst case. This is a conservative token-cap estimate; actual use may be lower. Pricing reference: https://developers.openai.com/api/docs/models/gpt-6-luna.
+- Starting benchmark recommendation: 25 questions, seed 17, all five regions and all four strategies; review the planned call count and cost, then obtain explicit user approval before adding `--execute`. This is a question sample, not complete-journey evidence.

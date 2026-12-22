@@ -91,3 +91,9 @@ Lightweight `unittest` coverage is in `tests/`; there is no configured CI workfl
 - Fetch the latest file version/SHA before GitHub content updates.
 - Do not rewrite history or delete project files without approval.
 - Run relevant static checks and tests where available; state clearly what was and was not tested.
+
+## Retrieval and benchmark notes
+- `archive_retrieval.py` uses only source archive rows strictly earlier than the requested game date. If the date is missing, it returns no historical evidence. It does not query unrestricted answer statistics or association tables, preventing future-data leakage.
+- `benchmark_solver.py` is dry-run by default, uses a seeded regional/category/answer-list stratified sample and saves completed API rows for resume. API work requires `--execute`, `--max-calls`, `--max-budget`, and explicit or default token pricing assumptions.
+- Benchmark candidate scoring uses the first accepted candidate. An archive miss is unmatched, not proof of invalidity. The target answer list is accessed by the scoring function only after generation.
+- Experimental prompt additions and reasoning settings are optional parameters to `ai_solver.generate_candidates`; its defaults preserve the live solver configuration.

@@ -211,3 +211,32 @@ leave the last successful derived tables in place and do not affect gameplay
 or saved archive journeys. Optional exports include global/regional answer
 statistics, associations, question links, and original answer text with score
 and question context.
+
+## Historical retrieval and offline benchmarking
+
+`archive_retrieval.py` returns compact question matches, high and low scoring
+answers, and a small set of associated candidates. It scans original archive
+records with a strict `game_date < cutoff_date` condition; missing cutoffs return
+no evidence. Benchmark calls also exclude the target journey. It deliberately
+avoids global derived analysis tables, because those tables can contain future
+information. Retrieval currently measures under 0.11 seconds for a 10-question
+sample on the local archive.
+
+Run the local, no-API benchmark dry run with:
+
+```powershell
+py benchmark_solver.py --questions 25 --seed 17
+```
+
+The initial four strategies are baseline, medium reasoning, historical evidence,
+and their combined adaptive prompt. API execution requires `--execute`, an
+explicit maximum call count, and a budget cap. Each API result is appended to
+`data/benchmarks/results.jsonl`; completed question/strategy pairs are skipped
+on resume. The default dry run reports the planned call count and worst-case
+cost estimate using the command's input/output token caps and configured rates.
+Question scoring uses the first accepted candidate and labels an archive miss as
+unmatched, not confirmed invalid. `--questions` samples individual questions;
+no complete-journey performance is inferred from question averages.
+
+The experimental prompt path is opt-in through `benchmark_solver.py`; the
+production workflow retains its default prompt, model and low reasoning effort.
