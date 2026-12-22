@@ -83,6 +83,14 @@ Lightweight `unittest` coverage is in `tests/`; there is no configured CI workfl
 - Preserve existing records and use additive, guarded schema migrations.
 - Be explicit about how incomplete journeys and `code_error` scores affect averages.
 - Keep edition identity and game date in every journey/question query.
+
+## Historical retrieval experiments
+- Keep benchmark-only retrieval and structured response handling opt-in; production prompt/model/candidate flow must not change without an explicit request.
+- Enforce `game_date < target_date` and exclude the target journey in every retrieval evaluation. Never use target answers when constructing or ranking retrieval candidates.
+- Preserve retrieval provenance and report abstentions separately from unmatched generated answers.
+- Strict archive answer matching remains the benchmark default. Validated gameplay-equivalent rules require regression tests; diagnostic approximate matches must never award points.
+- Treat missing published answers as uncertain evidence, not proof that a generated answer is invalid.
+- Do not make paid API calls or run live journeys unless the user explicitly authorises them for the current task.
 - Historical archive records must retain original answer text and store a separate normalised form; use all score tiers and include collapsed answer lists.
 
 ## Git and change management

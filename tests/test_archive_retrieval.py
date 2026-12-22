@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import archive_database
 import benchmark_solver
-from archive_retrieval import retrieve
+from archive_retrieval import retrieve, retrieve_experimental
 
 
 def question(text, rule, answers, number):
@@ -44,6 +44,21 @@ class RetrievalBenchmarkTests(unittest.TestCase):
 
     def test_missing_cutoff_returns_no_future_evidence(self):
         self.assertEqual([], retrieve("Name a mammal")["question_matches"])
+
+    def test_experimental_retrieval_is_cutoff_safe_and_has_provenance(self):
+        result = retrieve_experimental("Name a mammal", "Any mammal", "England",
+                                       cutoff_date="2025-01-03", exclude_journey=("England", 2))
+        self.assertTrue(result["question_matches"])
+        self.assertNotIn(("England", 2), {(q["region"], q["journey_number"]) for q in result["question_matches"]})
+        otter = next(x for x in result["high_scoring_candidates"] if x["answer"] == "Otter")
+        self.assertTrue(otter["provenance"])
+        self.assertTrue(all(x["game_date"] < "2025-01-03" for x in result["question_matches"]))
+
+    def test_experimental_retrieval_abstains_without_cutoff_or_match(self):
+        self.assertTrue(retrieve_experimental("Name a mammal")["abstained"])
+        result = retrieve_experimental("Completely unrelated phrase", "", cutoff_date="2025-01-03")
+        self.assertTrue(result["abstained"])
+        self.assertEqual([], result["high_scoring_candidates"])
 
     def test_first_accepted_scoring_and_unmatched_status(self):
         self.assertEqual({"score": 25, "accepted_position": 2, "unmatched": False, "accepted_candidate": "Lion"},

@@ -17,11 +17,22 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import archive_database
-from archive_retrieval import retrieve, evidence_text, normalise, RetrievalLimits
+from archive_retrieval import retrieve, retrieve_experimental, evidence_text, normalise, RetrievalLimits
 from archive_scraper import normalise_answer
 
 STRATEGIES = ("baseline", "reasoning", "historical", "combined")
 PROMPT_VERSION = "experimental-1"
+
+# Ready for the next local dry-run/paid benchmark. This registry does not
+# change the existing four-strategy defaults or production solver settings.
+EXPERIMENTAL_STRATEGIES = {
+    "A": {"prompt": "original", "reasoning": "low", "retrieval": "none"},
+    "B": {"prompt": "original", "reasoning": "medium", "retrieval": "none"},
+    "C": {"prompt": "improved", "reasoning": "low", "retrieval": "none"},
+    "D": {"prompt": "improved", "reasoning": "medium", "retrieval": "none"},
+    "E": {"prompt": "improved", "reasoning": "low", "retrieval": "confidence_gated"},
+    "F": {"prompt": "improved", "reasoning": "medium", "retrieval": "confidence_gated"},
+}
 
 
 def sample_questions(count: int, regions: list[str] | None = None, seed: int = 17) -> list[dict]:
@@ -195,29 +206,44 @@ def run(args: argparse.Namespace) -> dict:
         for strategy in strategies:
             if (item["question_id"], strategy) in completed or (args.retry_failed_limit and (item["question_id"], strategy) not in retry_keys):
                 continue
+            profile = EXPERIMENTAL_STRATEGIES.get(strategy)
+            strategy_effort = profile["reasoning"] if profile else ("medium" if strategy in ("reasoning", "combined") else args.reasoning)
             row = {"question_id": item["question_id"], "region": item["region"], "category": item["category"],
                    "journey_number": item["journey_number"], "cutoff_date": item["game_date"], "maximum_score": item["maximum_score"], "strategy": strategy,
-                   "model": args.model, "reasoning": args.reasoning, "prompt_version": PROMPT_VERSION,
+                   "model": args.model, "reasoning": strategy_effort, "prompt_version": PROMPT_VERSION,
                    "status": "not_run_dry_run", "retrieval_seconds": evidence["retrieval_seconds"],
                    "candidates": [], "score": None}
             row["strategy_prompt_version"] = {
                 "baseline": "production-prompt-v1", "reasoning": "production-prompt-v1",
                 "historical": "production-prompt-plus-history-v1", "combined": "adaptive-prompt-plus-history-v1",
+                "A": "production-prompt-v1-structured", "B": "production-prompt-v1-structured",
+                "C": "improved-prompt-v1-structured", "D": "improved-prompt-v1-structured",
+                "E": "improved-prompt-v1-retrieval-structured", "F": "improved-prompt-v1-retrieval-structured",
             }.get(strategy, PROMPT_VERSION)
             if args.execute:
                 if prior_cost + usage_total["estimated_cost_usd"] + per_call_reserve > args.max_budget:
                     raise RuntimeError("Stopped before the next API request because its reserved worst-case cost would exceed --max-budget")
                 import ai_solver
-                effort = "medium" if strategy in ("reasoning", "combined") else args.reasoning
-                historical = strategy in ("historical", "combined")
-                improved = strategy == "combined"
-                evidence_arg = evidence_text(evidence) if historical else ""
+                effort = strategy_effort
+                historical = profile["retrieval"] == "confidence_gated" if profile else strategy in ("historical", "combined")
+                improved = profile["prompt"] == "improved" if profile else strategy == "combined"
+                strategy_evidence = evidence
+                if historical and profile:
+                    strategy_evidence = retrieve_experimental(
+                        item["question_text"], item["acceptance_rule"] or "", item["region"],
+                        item["category"], item["game_date"], (item["region"], item["journey_number"]))
+                    evidence_arg = evidence_text(strategy_evidence) if not strategy_evidence["abstained"] else ""
+                elif not historical:
+                    evidence_arg = ""
+                elif not profile:
+                    evidence_arg = evidence_text(evidence)
                 call_started = time.perf_counter()
                 try:
                     generated = ai_solver.generate_candidates(
                         item["question_text"], item["acceptance_rule"] or "", item["region"],
                         reasoning_effort=effort, additional_evidence=evidence_arg,
                         experimental_prompt=improved,
+                        structured_output=bool(profile),
                         return_metadata=True,
                         model=args.model,
                         max_output_tokens=args.max_output_tokens,
@@ -405,7 +431,7 @@ def main() -> None:
     size.add_argument("--questions", type=int, default=25)
     size.add_argument("--journeys", type=int, help="Benchmark whole journeys (all questions in each selected issue)")
     parser.add_argument("--regions", nargs="*", choices=["England", "Ireland", "Scotland", "Wales", "USA"])
-    parser.add_argument("--strategies", nargs="+", choices=STRATEGIES)
+    parser.add_argument("--strategies", nargs="+", choices=(*STRATEGIES, *EXPERIMENTAL_STRATEGIES))
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--full-archive", action="store_true", help="Sample from both halves of each regional archive")
     parser.add_argument("--model", default="gpt-6-luna")

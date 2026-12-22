@@ -240,3 +240,20 @@ no complete-journey performance is inferred from question averages.
 
 The experimental prompt path is opt-in through `benchmark_solver.py`; the
 production workflow retains its default prompt, model and low reasoning effort.
+
+For offline investigation, the original retriever remains available beside an
+experimental confidence-gated path in `retrieve_experimental`. The experimental
+path carries question-level provenance, relevance-weights candidate scores and
+returns no candidates below its confidence threshold. It still uses strict
+historical date cutoffs and excludes the benchmark target journey. The six
+factor-separated benchmark profiles are `A`–`F` (original/improved prompt ×
+low/medium reasoning, with retrieval enabled only for E/F). Run them explicitly
+with `py benchmark_solver.py --strategies A B C D E F ...`; all six use
+Structured Outputs, and the same call and budget safeguards apply. This is an
+experimental benchmark path; the live workflow is unchanged.
+
+`archive_matching.py` provides strict, conservative validated-equivalence, and
+diagnostic matching modes for offline comparison. Diagnostic similarity never
+awards a score. Investigation artifacts from the first paid benchmark are
+saved separately under `data/benchmarks/investigation/` and are excluded from
+Git with the other local benchmark data.

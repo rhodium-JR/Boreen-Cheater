@@ -97,3 +97,13 @@ py -m compileall -q .
 - `ai_solver.generate_candidates` gained opt-in experimental reasoning/evidence/prompt/model/usage options; its default path is unchanged.
 - Local dry-run sample: 10 questions × 4 strategies = 40 planned calls; observed retrieval average 0.053s and max 0.102s. At configured caps of 3,000 input and 500 output tokens per call, GPT-6 Luna standard pricing ($0.10/$0.50 per million) estimates a $0.022 worst case. This is a conservative token-cap estimate; actual use may be lower. Pricing reference: https://developers.openai.com/api/docs/models/gpt-6-luna.
 - Starting benchmark recommendation: 25 questions, seed 17, all five regions and all four strategies; review the planned call count and cost, then obtain explicit user approval before adding `--execute`. This is a question sample, not complete-journey evidence.
+
+## Benchmark investigation follow-up
+- The first paid run is preserved at `data/benchmarks/first-paid-20-journeys/`. A separate investigation output is under `data/benchmarks/investigation/` and is local/ignored.
+- `archive_matching.py` separates strict scoring from conservative punctuation/article/qualifier/plural equivalence; approximate diagnostic matching always returns score zero.
+- `archive_retrieval.retrieve_experimental` keeps source provenance, weights answer evidence by source relevance, uses cutoff-only IDF and abstains below its configurable threshold. It is an experiment; the original function remains intact.
+- Benchmark profile names A–F separate prompt version, reasoning effort and confidence-gated retrieval. Profiles use opt-in structured response output; the live workflow is unchanged.
+- `ai_solver.generate_candidates` now checks completion/refusal and candidate shapes, and can request Structured Outputs when explicitly enabled. Historical failed records did not preserve response body/status/usage, so the cause of the 28 JSON parse failures in that run cannot be established from local artifacts.
+- Local same-date/live/archive comparison found 202 exact-question overlaps. Strict answer matching recognized 114 and agreed on score for 115. A conservative validated-equivalence diagnostic recognized more, but still left 31 positive live answers unmatched; inspect `live_archive_discrepancies.csv` before treating any rule as ground truth.
+- No API calls or live journeys were made during this follow-up. Run the full unittest suite and compile check before future edits.
+- Verification for this follow-up: 44 unittest tests passed; `compileall -q .`, `git diff --check`, and benchmark CLI help all completed successfully.

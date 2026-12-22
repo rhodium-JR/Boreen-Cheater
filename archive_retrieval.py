@@ -164,3 +164,98 @@ def evidence_text(evidence: dict) -> str:
     if evidence["associated_candidates"]:
         lines.append("Related accepted answers (association only): " + ", ".join(x["answer"] for x in evidence["associated_candidates"]))
     return "\n".join(lines)
+
+
+def retrieve_experimental(question: str, acceptance_rule: str = "", region: str = "England",
+                          category: str | None = None, cutoff_date: str | None = None,
+                          exclude_journey: tuple[str, int] | None = None,
+                          limits: RetrievalLimits = RetrievalLimits(),
+                          confidence_threshold: float = 0.12) -> dict:
+    """Return confidence-gated, provenance-preserving historical evidence.
+
+    This experimental path uses only pre-cutoff questions, IDF-weighted token
+    overlap, regional/category signals and relevance-weighted answer ranking.
+    A low-confidence query abstains. The production ``retrieve`` stays intact.
+    """
+    started = time.perf_counter()
+    target_tokens = tokens(question)
+    target_rule_tokens = tokens(acceptance_rule)
+    if not cutoff_date or not target_tokens:
+        return {"question_matches": [], "high_scoring_candidates": [],
+                "low_scoring_candidates": [], "associated_candidates": [],
+                "retrieval_seconds": time.perf_counter() - started,
+                "cutoff_date": cutoff_date, "confidence": 0.0, "abstained": True}
+    with archive_database.connect() as db:
+        rows = db.execute(
+            """SELECT q.question_id,q.region,q.journey_number,q.question_number,q.category,
+                      q.question_text,q.acceptance_rule,j.game_date
+               FROM archive_questions q JOIN archive_journeys j
+                 ON j.region=q.region AND j.journey_number=q.journey_number
+               WHERE j.scrape_status='success' AND j.game_date IS NOT NULL AND j.game_date < ?
+               ORDER BY q.question_id""", (cutoff_date,)).fetchall()
+        docs = []
+        df = Counter()
+        for row in rows:
+            if exclude_journey and (row["region"], row["journey_number"]) == exclude_journey:
+                continue
+            terms = tokens(row["question_text"])
+            rule_terms = tokens(row["acceptance_rule"])
+            df.update(terms | rule_terms)
+            docs.append((row, terms, rule_terms))
+        n_docs = max(1, len(docs))
+        def weighted_cosine(left: set[str], right: set[str]) -> float:
+            if not left or not right:
+                return 0.0
+            weights = {t: math.log(1 + n_docs / (1 + df[t])) for t in left | right}
+            numerator = sum(weights[t] ** 2 for t in left & right)
+            denom = math.sqrt(sum(weights[t] ** 2 for t in left) * sum(weights[t] ** 2 for t in right))
+            return numerator / denom if denom else 0.0
+        matches = []
+        qnorm, rnorm = normalise(question), normalise(acceptance_rule)
+        for row, terms, rule_terms in docs:
+            text_sim = weighted_cosine(target_tokens, terms)
+            rule_sim = weighted_cosine(target_rule_tokens, rule_terms)
+            exact = row["question_text"] == question and (row["acceptance_rule"] or "") == acceptance_rule
+            normal_match = normalise(row["question_text"]) == qnorm and normalise(row["acceptance_rule"]) == rnorm
+            region_factor = 1.0 if row["region"] == region else 0.84
+            category_match = bool(category and row["category"] and category.casefold() == row["category"].casefold())
+            base = min(1.0, 0.78 * text_sim + 0.16 * rule_sim + 0.06 * category_match)
+            relevance = 1.0 if exact or normal_match else base * region_factor
+            if relevance >= confidence_threshold:
+                matches.append({"question_id": row["question_id"], "region": row["region"],
+                    "journey_number": row["journey_number"], "question_number": row["question_number"],
+                    "question_text": row["question_text"], "acceptance_rule": row["acceptance_rule"],
+                    "category": row["category"], "game_date": row["game_date"],
+                    "exact_match": exact, "normalised_match": normal_match, "relevance": relevance})
+        matches.sort(key=lambda q: (-q["relevance"], q["region"] != region, q["game_date"] or ""))
+        selected = matches[:limits.questions]
+        answer_stats = defaultdict(lambda: {"display": "", "obs": [], "contexts": set(), "provenance": []})
+        if selected:
+            ids = [q["question_id"] for q in selected]
+            marks = ",".join("?" for _ in ids)
+            for a in db.execute(f"SELECT question_id,answer_text,normalised_answer,score FROM archive_answers WHERE question_id IN ({marks})", ids):
+                q = next(q for q in selected if q["question_id"] == a["question_id"])
+                item = answer_stats[a["normalised_answer"]]
+                item["display"] = item["display"] or a["answer_text"]
+                item["obs"].append((a["score"], q["relevance"]))
+                item["contexts"].add((q["question_text"], q["acceptance_rule"] or ""))
+                item["provenance"].append({"region": q["region"], "journey_number": q["journey_number"],
+                    "question_id": q["question_id"], "question_text": q["question_text"],
+                    "relevance": q["relevance"], "score": a["score"]})
+        ranked = []
+        for key, item in answer_stats.items():
+            weight = sum(rel for _, rel in item["obs"])
+            mean = sum(score * rel for score, rel in item["obs"]) / weight
+            high_rate = sum(rel for score, rel in item["obs"] if score >= 75) / weight
+            rank = 0.68 * mean / 100 + 0.32 * high_rate
+            ranked.append({"normalised_answer": key, "answer": item["display"], "mean_score": mean,
+                "high_score_rate": high_rate, "supporting_contexts": len(item["contexts"]),
+                "relevant_score": rank, "provenance": item["provenance"]})
+        ranked.sort(key=lambda x: (-x["relevant_score"], -x["supporting_contexts"], x["normalised_answer"]))
+    confidence = selected[0]["relevance"] if selected else 0.0
+    abstain = confidence < confidence_threshold
+    return {"question_matches": selected,
+        "high_scoring_candidates": [] if abstain else ranked[:limits.high_candidates],
+        "low_scoring_candidates": [], "associated_candidates": [],
+        "retrieval_seconds": time.perf_counter() - started, "cutoff_date": cutoff_date,
+        "confidence": confidence, "abstained": abstain}

@@ -34,6 +34,7 @@ def generate_candidates(
     return_metadata: bool = False,
     model: str = "gpt-6-luna",
     max_output_tokens: int = 500,
+    structured_output: bool = False,
 ) -> list[dict[str, str]] | dict:
     """Generate concise answers, prioritising rarity without sacrificing validity."""
     # Create the OpenAI client.
@@ -130,38 +131,62 @@ Prioritise a fast, decisive answer over exhaustive analysis.
     if experimental_prompt:
         prompt += """
 Experimental selection guidance:
-- Prioritise acceptance likelihood before rarity.
+- First identify the answer type and interpret the acceptance rule literally.
+- Prioritise likely acceptance before rarity; use rarity only to break validity ties.
 - Consider the question type and its acceptance rule; explore unexpected valid associations.
 - For finite answer sets, look beyond the best-known members.
-- Generate candidates independently rather than copying historical examples.
+- Keep the three candidates in different valid subcategories when possible.
+- Do not infer that a historical answer is accepted in a different context.
 - Rank by expected score and acceptance likelihood, keeping answers concise.
 """
     if additional_evidence:
         prompt += "\n" + additional_evidence + "\nTreat historical examples as evidence, not guarantees.\n"
 
     # Request a JSON-formatted candidate list.
-    response = client.responses.create(
+    request = dict(
         model=model,
         input=prompt,
         reasoning={"effort": reasoning_effort},
         max_output_tokens=max_output_tokens,
     )
+    if structured_output:
+        request["text"] = {"format": {"type": "json_schema", "name": "boreen_candidates",
+            "strict": True, "schema": {"type": "object", "additionalProperties": False,
+                "properties": {"candidates": {"type": "array",
+                    "items": {"type": "object", "additionalProperties": False,
+                        "properties": {"answer": {"type": "string"}, "reason": {"type": "string"},
+                            "popularity": {"type": "string", "enum": ["low", "medium", "high"]},
+                            "validity_confidence": {"type": "string", "enum": ["low", "medium", "high"]}},
+                        "required": ["answer", "reason", "popularity", "validity_confidence"]}}},
+                "required": ["candidates"]}}}
+    response = client.responses.create(**request)
 
     # Parse the model's structured text response.
+    status = getattr(response, "status", None)
+    if status and status != "completed":
+        details = getattr(response, "incomplete_details", None)
+        raise RuntimeError(f"AI response did not complete (status={status}, details={details!r}).")
+    refusals = [getattr(item, "refusal", None) for item in (getattr(response, "output", None) or [])]
+    if any(refusals):
+        raise RuntimeError("AI response was refused.")
     try:
         result = json.loads(response.output_text)
     except json.JSONDecodeError as error:
         raise RuntimeError(
-            "The AI response was not valid JSON. Please try again."
+            f"The AI response was not valid JSON (status={status or 'unknown'}, "
+            f"output_chars={len(getattr(response, 'output_text', '') or '')}). Please try again."
         ) from error
 
     # Extract the candidate list.
     candidates = result.get("candidates", [])
 
     # Validate the number of returned candidates.
-    if len(candidates) != count:
+    if not isinstance(candidates, list) or len(candidates) != count or any(
+        not isinstance(item, dict) or not isinstance(item.get("answer"), str) or not item["answer"].strip()
+        for item in candidates
+    ):
         raise RuntimeError(
-            f"Expected {count} candidates but received {len(candidates)}."
+            f"Expected {count} candidates with non-empty answer strings but received an invalid candidate list."
         )
 
     # Return the ranked candidates.
