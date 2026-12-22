@@ -169,3 +169,45 @@ py All.py
 
 Set it to `1`, or open a new PowerShell session, to enable synchronisation
 again. The standalone `archive_scraper.py` command remains available.
+
+## Historical knowledge analysis
+
+`archive_analysis.py` builds rebuildable global and regional answer statistics,
+answer associations, and repeated or related question records inside
+`data/archive.db`. The original archive tables remain unchanged and are the
+source for every rebuild. An archive-content fingerprint includes question and
+answer values, so a refreshed journey is detected even if its record counts do
+not change. An unchanged fingerprint skips the analytical rebuild.
+
+Run the analysis independently, or force a rebuild / export CSV files:
+
+```powershell
+py archive_analysis.py
+py archive_analysis.py --force
+py archive_analysis.py --min-support 5 --export-dir data/archive-analysis
+```
+
+The global and per-region answer tables include score averages, population
+standard deviation, score bands, first and most recent dates, and distinct
+question-text and question/rule context counts. Repeated occurrences remain in
+appearance-based score statistics, but versatility thresholds count each
+normalised question and acceptance-rule context once. “Consistently perfect”
+means at least five distinct contexts whose observed scores are all 100; the
+90% threshold averages 100-point rates across distinct contexts.
+
+Answer associations use distinct accepted-answer lists, a minimum support of
+three distinct question/rule contexts, rare-anchor candidate filtering, and
+the ten strongest stored neighbours per answer. They report support, Jaccard,
+conditional co-occurrence and lift. Co-occurrence is supporting evidence, not
+proof that answers mean the same thing. Question relationships use local
+word-level TF-IDF, acceptance-rule similarity, category agreement and
+answer-set Jaccard; exact and normalised repeated questions are kept distinct
+from related-question candidates.
+
+After automatic regional archive updates, an individual launcher rebuilds
+analysis only if the archive revision changed. `All.py` defers that check until
+all five regions finish, avoiding repeated expensive work. Analysis errors
+leave the last successful derived tables in place and do not affect gameplay
+or saved archive journeys. Optional exports include global/regional answer
+statistics, associations, question links, and original answer text with score
+and question context.

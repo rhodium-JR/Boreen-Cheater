@@ -1,5 +1,7 @@
 """Run every Boreen regional edition in sequence."""
 
+import os
+
 from regions import REGIONS, run_region
 import database as db
 
@@ -77,26 +79,51 @@ def print_daily_summary() -> None:
     print("=" * 58)
 
 
+def update_archive_analysis() -> None:
+    """Rebuild archive-derived tables once after the complete regional run."""
+    try:
+        from archive_analysis import run_analysis, summary_report
+
+        result = run_analysis(print_summary=False)
+        if result["rebuilt"]:
+            summary_report()
+    except Exception as exc:
+        print(f"Historical analysis update failed ({exc}). Will retry next run.")
+
+
 def main() -> None:
     """Launch all regional editions automatically in sequence."""
     # Follow the regional release order, keeping England second.
     region_order = ["ireland", "england", "scotland", "usa", "wales"]
 
-    # Run each edition using its persistent Firefox profile.
-    for index, region_key in enumerate(region_order):
-        # Retrieve the readable regional name.
-        region_name = REGIONS[region_key]["name"]
+    # Defer potentially expensive analysis until all regional archive updates
+    # have finished, then restore the caller's previous environment setting.
+    previous_defer_setting = os.environ.get("BOREEN_DEFER_ARCHIVE_ANALYSIS")
+    os.environ["BOREEN_DEFER_ARCHIVE_ANALYSIS"] = "1"
+    try:
+        # Run each edition using its persistent Firefox profile.
+        for index, region_key in enumerate(region_order):
+            # Retrieve the readable regional name.
+            region_name = REGIONS[region_key]["name"]
 
-        # Announce the next edition.
-        print(f"\n{'=' * 50}")
-        print(f"Starting {region_name} ({index + 1}/{len(region_order)})")
-        print("The journey will start automatically in headless mode.")
+            # Announce the next edition.
+            print(f"\n{'=' * 50}")
+            print(f"Starting {region_name} ({index + 1}/{len(region_order)})")
+            print("The journey will start automatically in headless mode.")
 
-        # Launch this edition and wait for its journey workflow.
-        run_region(region_key)
+            # Launch this edition and wait for its journey workflow.
+            run_region(region_key)
+    finally:
+        if previous_defer_setting is None:
+            os.environ.pop("BOREEN_DEFER_ARCHIVE_ANALYSIS", None)
+        else:
+            os.environ["BOREEN_DEFER_ARCHIVE_ANALYSIS"] = previous_defer_setting
 
     # Print all saved results after the regional sequence.
     print_daily_summary()
+
+    # Rebuild derived archive statistics once, after all editions have synced.
+    update_archive_analysis()
 
     # Confirm that the sequence has ended.
     print("\nAll requested editions have been processed.")

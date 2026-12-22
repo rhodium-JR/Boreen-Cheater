@@ -163,6 +163,7 @@ class ArchiveSyncTests(unittest.TestCase):
         with (
             patch.dict("os.environ", {"BOREEN_ARCHIVE_SYNC": "1"}),
             patch.object(archive_scraper, "sync_region_archives", side_effect=OSError("disk error")),
+            patch.object(browser, "update_historical_analysis"),
             redirect_stdout(output),
         ):
             browser.sync_historical_archive("England", "003")
@@ -271,11 +272,13 @@ class ArchiveSyncTests(unittest.TestCase):
         with (
             patch.object(All, "run_region", side_effect=lambda key: launched.append(key)),
             patch.object(All.db, "daily_summary", return_value={}),
+            patch.object(All, "update_archive_analysis") as analyse,
             redirect_stdout(io.StringIO()),
         ):
             All.main()
 
         self.assertEqual(launched, ["ireland", "england", "scotland", "usa", "wales"])
+        analyse.assert_called_once_with()
 
 
 if __name__ == "__main__":

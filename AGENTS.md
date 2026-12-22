@@ -19,6 +19,7 @@ Boreen-Cheater automates daily Boreen trivia journeys across England, Wales, Sco
 - `database.py`: journeys/questions tables and statistical queries.
 - `regions.py`: edition names and URLs.
 - `archive_scraper.py` and `archive_database.py`: independent public historical archive collector and its `data/archive.db` store.
+- `archive_analysis.py`: rebuildable statistics and sparse associations derived from the archive tables.
 - `README.md`: setup and user-facing usage.
 - `.env.example`: required environment variable template.
 
@@ -59,10 +60,14 @@ Lightweight `unittest` coverage is in `tests/`; there is no configured CI workfl
 - Never commit SQLite databases, CSV logs, Firefox profiles, virtual environments or browser state.
 - Treat `data/boreen.db` as user data. Never delete, reset or migrate it destructively.
 - Keep `data/archive.db` separate from `data/boreen.db`; the archive scraper must never open or alter the personal journey database.
+- Keep original archive journey/question/answer rows as the source of truth; derived analysis must be rebuildable and update atomically.
+- Analysis revision checks must detect changed refreshed content even when row counts stay the same; preserve the last successful analysis if rebuilding fails.
+- Keep association candidates sparse and support-filtered. Treat co-occurrence and answer-set overlap as evidence, not semantic equivalence.
 - Keep archive collection read-only against Boreen, with a delay, timeout, limited retries, and validation before successful persistence.
 - Automatic archive sync must run only after personal results are saved and the timed question workflow is finished; catch sync failures so gameplay success is preserved.
 - Use Boreen's current issue number for that edition and never request the active journey. Retry the immediate predecessor each run and cool down older 404s.
 - `BOREEN_ARCHIVE_SYNC=0` disables automatic sync; the standalone archive CLI must remain usable.
+- Defer analysis during the five-edition `All.py` sequence and rebuild once after it; individual launchers may rebuild after their own changed archive sync.
 - Back up local data before any schema migration that could alter stored records.
 - Do not expose session cookies, profile contents, credentials or private player information in logs.
 

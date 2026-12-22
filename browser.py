@@ -370,6 +370,22 @@ def sync_historical_archive(region: str, current_journey_number: str | int | Non
         # into a failed gameplay run.
         print(f"Historical archive — {region}: update failed ({exc}). Will retry next run.")
 
+    if os.getenv("BOREEN_DEFER_ARCHIVE_ANALYSIS", "0").strip() != "1":
+        update_historical_analysis()
+
+
+def update_historical_analysis() -> None:
+    """Best-effort rebuild of derived archive tables after a regional sync."""
+    try:
+        from archive_analysis import run_analysis, summary_report
+
+        result = run_analysis(print_summary=False)
+        if result["rebuilt"]:
+            summary_report()
+    except Exception as exc:
+        # Derived analysis is optional and cannot invalidate gameplay or archive data.
+        print(f"Historical analysis update failed ({exc}). Will retry next run.")
+
 def run_journey(
     boreen_url: str = BOREEN_URL,
     region: str = "England",

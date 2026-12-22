@@ -17,6 +17,7 @@ Boreen-Cheater is a Python automation tool for Boreen's five regional daily triv
 - `ai_solver.py`: OpenAI Responses API candidate generation.
 - `database.py`: SQLite schema, journey/question persistence and historical queries.
 - `archive_scraper.py` and `archive_database.py`: independent HTTP/BeautifulSoup historical collector with a separate SQLite store at `data/archive.db`.
+- `archive_analysis.py`: rebuildable global/regional answer statistics and sparse answer/question associations stored in derived tables in `data/archive.db`.
 - `README.md`: setup and usage.
 - Dependencies in `requirements.txt`: `openai`, `playwright`, `python-dotenv`.
 
@@ -79,10 +80,13 @@ py -m compileall -q .
 - The sync coordinator calls the existing `archive_scraper.py` parser/fetch/save path. It checks the immediate predecessor each run, retries older 404s after 20 hours, and suppresses duplicate requests in one Python process.
 - Set `BOREEN_ARCHIVE_SYNC=0` to disable automatic updates. Sync failures are caught after personal results are saved.
 - Synchronisation tests cover several missing journeys, regional numbering, stale 404 recovery, network failure, completed-result pages and `All.py` dispatch.
+- Analysis tests cover score/frequency statistics, distinct-question counting, thresholds, repeated-question score changes, association support, unchanged skips, same-count refreshes and atomic recovery after a failed rebuild.
+- `All.py` defers derived analysis until all regional syncs finish; a single-region launcher analyses after its sync. `analysis_metadata` records version, source-content revision, settings, completion time, runtime and storage estimate.
+- Benchmark on the current 157-journey, 397,618-answer archive: full rebuild about 43 seconds, unchanged revision check about 2.3 seconds, database about 128.7 MiB, and derived-table logical payload about 102.5 MB. Answer-pair generation is capped by rare anchors and per-answer top-ten retention; question relatedness is sparse TF-IDF plus answer-set Jaccard.
 
 ## Recommended next steps
 1. Run `py -m unittest discover -s tests -v` and `py -m compileall -q .` after code changes.
-2. Observe the automatic archive update after each completed edition and review recurring unavailable pages.
-3. Keep the archive scraper and database independent from the AI solver and answer-selection logic.
-4. Decide and document whether `code_error` zeros should count in existing personal historical averages; do not silently change that calculation.
-5. Consider dependency version pinning after checking the user's installed environment.
+2. Observe automatic archive and analysis refreshes after completed editions; the five-edition runner performs analysis once at the end.
+3. Review top answer associations and related-question candidates before treating them as retrieval signals; overlap does not establish semantic meaning.
+4. Rebuild or export manually with `py archive_analysis.py --force` or `--export-dir` when inspecting results.
+5. Decide and document whether `code_error` zeros should count in existing personal historical averages; do not silently change that calculation.
