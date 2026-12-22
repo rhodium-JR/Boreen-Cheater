@@ -290,6 +290,7 @@ def save_journey_summary(
 
 
 def print_journey_statistics(
+    region: str,
     question_scores: list[int | None],
     question_times: list[float | None],
     current_run_id: str,
@@ -851,11 +852,24 @@ def run_journey(
                 final_total = score_value(final_total_text) if final_total_text else None
                 if final_total is not None:
                     # Derive Q7 only when all six earlier scores are known.
-                    if all(score is not None for score in question_scores[:6]):
-                        question_scores[6] = max(0, final_total - sum(question_scores[:6]))
-                        print(f"Q7 score: {question_scores[6]} miles")
-                    else:
-                        print("Q7 individual score unavailable after resuming mid-journey.")
+                    if question_scores[6] is None:
+                        if all(score is not None for score in question_scores[:6]):
+                            question_scores[6] = max(
+                                0, final_total - sum(question_scores[:6])
+                            )
+                            db.save_question(
+                                region=region,
+                                question_number=7,
+                                question=question,
+                                rule=rule,
+                                answer=last_candidate,
+                                score=question_scores[6],
+                                elapsed_seconds=elapsed,
+                                status="inferred",
+                            )
+                            print(f"Q7 score: {question_scores[6]} miles")
+                        else:
+                            print("Q7 individual score unavailable after resuming mid-journey.")
                     print(f"Final journey total: {final_total} miles")
 
                 # Compare the database's seven scores with Boreen's total.
@@ -885,7 +899,11 @@ def run_journey(
                     run_id, question_scores, question_times, final_total=final_total
                 )
                 print_journey_statistics(
-                    question_scores, question_times, run_id, final_total=final_total
+                    region,
+                    question_scores,
+                    question_times,
+                    run_id,
+                    final_total=final_total,
                 )
 
                 # Leave the final result visible briefly.

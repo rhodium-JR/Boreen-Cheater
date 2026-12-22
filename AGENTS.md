@@ -18,6 +18,7 @@ Boreen-Cheater automates daily Boreen trivia journeys across England, Wales, Sco
 - `ai_solver.py`: OpenAI Responses API prompt and candidate parsing.
 - `database.py`: journeys/questions tables and statistical queries.
 - `regions.py`: edition names and URLs.
+- `archive_scraper.py` and `archive_database.py`: independent public historical archive collector and its `data/archive.db` store.
 - `README.md`: setup and user-facing usage.
 - `.env.example`: required environment variable template.
 
@@ -42,7 +43,7 @@ py All.py
 py -m compileall -q .
 ```
 
-There is currently no committed automated test suite or configured CI workflow. Do not describe compile checks as behavioural tests.
+Lightweight `unittest` coverage is in `tests/`; there is no configured CI workflow. Keep compile checks distinct from behavioural tests.
 
 ## Coding conventions
 - Keep changes focused and compatible with the existing module boundaries.
@@ -57,6 +58,8 @@ There is currently no committed automated test suite or configured CI workflow. 
 - Keep API keys in environment variables loaded through python-dotenv.
 - Never commit SQLite databases, CSV logs, Firefox profiles, virtual environments or browser state.
 - Treat `data/boreen.db` as user data. Never delete, reset or migrate it destructively.
+- Keep `data/archive.db` separate from `data/boreen.db`; the archive scraper must never open or alter the personal journey database.
+- Keep archive collection read-only against Boreen, with a delay, timeout, limited retries, and validation before successful persistence.
 - Back up local data before any schema migration that could alter stored records.
 - Do not expose session cookies, profile contents, credentials or private player information in logs.
 
@@ -72,6 +75,7 @@ There is currently no committed automated test suite or configured CI workflow. 
 - Preserve existing records and use additive, guarded schema migrations.
 - Be explicit about how incomplete journeys and `code_error` scores affect averages.
 - Keep edition identity and game date in every journey/question query.
+- Historical archive records must retain original answer text and store a separate normalised form; use all score tiers and include collapsed answer lists.
 
 ## Git and change management
 - Inspect current branch and working-tree status in the user's local checkout before editing locally.

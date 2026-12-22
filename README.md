@@ -24,11 +24,12 @@ Each regional launcher uses its own persistent Firefox profile, so logins are ke
 - Ranks three concise candidates, prioritising likely validity and lower popularity.
 - Submits candidates and tries Boreen's suggested alternative after a rejection, when offered.
 - Waits for the score animation, records scores and timings, then advances.
-- Reads Boreen's question counter and resumes from the active question.\n- Detects completed journeys and final cumulative scores.
+- Reads Boreen's question counter and resumes from the active question.
+- Detects completed journeys and final cumulative scores.
 
 ## Setup (Windows PowerShell)
 
-\`\`\`powershell
+```powershell
 # Create a virtual environment.
 py -m venv .venv
 
@@ -43,23 +44,23 @@ py -m playwright install firefox
 
 # Create your private environment file.
 Copy-Item .env.example .env
-\`\`\`
+```
 
 Add your OpenAI API key to .env. Never share or commit this file.
 
 If PowerShell blocks activation, use the environment's Python directly:
 
-\`\`\`powershell
+```powershell
 # Install dependencies without activation.
 .\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt
 
 # Run the default England edition.
 .\\.venv\\Scripts\\python.exe UK.py
-\`\`\`
+```
 
 ## Run a regional edition
 
-\`\`\`powershell
+```powershell
 # Launch England with its persistent Firefox profile.
 py UK.py
 
@@ -77,7 +78,7 @@ py USA.py
 
 # Choose an edition in a temporary private session.
 py test.py
-\`\`\`
+```
 
 The first time a regional launcher is used, sign in if desired. Its Firefox profile is kept separately from the other editions. The test launcher does not use or alter those saved profiles. `All.py` runs Ireland, England, Scotland, USA and Wales automatically in release order. It starts each journey and runs Firefox headlessly, without opening a browser window or requiring terminal input. Each region still uses its saved Firefox profile.
 
@@ -85,6 +86,7 @@ The first time a regional launcher is used, sign in if desired. Its Firefox prof
 
 Local data is stored in:
 
+- data/archive.db — public historical answers collected by the independent archive scraper.
 - data/boreen_attempts.csv — candidate submissions and outcomes.
 - data/boreen_journeys.csv — per-question scores, total scores and solving times.
 - data/firefox-profile/ — existing England profile.
@@ -102,3 +104,47 @@ These files are excluded from Git.
 - Changes to Boreen's website may require selector updates.
 
 Check Boreen's terms before using automated submissions on the live service.
+
+## Historical answer archive
+
+`archive_scraper.py` collects the public answer archive over HTTP. It uses
+`requests` and BeautifulSoup, does not open Firefox, and does not call the AI
+solver or change a live game journey. Its data is kept separately in
+`data/archive.db`; the personal journey database at `data/boreen.db` is not
+used or modified.
+
+The initial collection range is journeys 1–41 across all five editions:
+
+```powershell
+# Collect journeys 1–41 for all editions. Successful journeys are skipped on reruns.
+py archive_scraper.py
+
+# Collect one edition or a custom range.
+py archive_scraper.py --region england --start 1 --end 41
+
+# Include newer journeys as they are published.
+py archive_scraper.py --start 42 --end 45
+
+# Refresh previously collected journeys.
+py archive_scraper.py --force
+```
+
+The scraper validates that each page has seven numbered questions and at least
+one answer for each question. It checks the count shown for collapsed answer
+lists, stores every published scoring tier, and only marks a journey successful
+after validation. Unavailable and malformed pages are recorded and retried on
+the next run. The delay, timeout, and retry count can be adjusted with
+`--delay`, `--timeout`, and `--retries`.
+
+`archive_journeys` stores per-edition journey metadata and the calculated
+maximum journey score. `archive_questions` stores each question's category,
+wording, rule, maximum score, and answer count. `archive_answers` stores the
+original answer text, a case-folded Unicode-normalised matching value, and its
+score. `archive_scrape_attempts` retains failed attempts without erasing a
+previously validated scrape.
+
+Run the local parser and database tests with:
+
+```powershell
+py -m unittest discover -s tests -v
+```

@@ -1,8 +1,5 @@
 """Regional Boreen settings and launch helpers."""
 
-from browser import run_journey
-
-
 # Keep each edition's URL and regional prompt context together.
 REGIONS = {
     "england": {
@@ -30,6 +27,10 @@ REGIONS = {
 
 def run_region(region_key: str, private_session: bool = False) -> None:
     """Launch the selected regional edition."""
+    # Import the browser workflow only when a live edition is launched. The
+    # archive scraper can reuse REGIONS without loading Playwright or OpenAI.
+    from browser import run_journey
+
     # Look up the selected region's configuration.
     config = REGIONS[region_key]
 

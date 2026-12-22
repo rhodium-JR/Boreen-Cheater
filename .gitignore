@@ -11,6 +11,8 @@ __pycache__/
 
 # Local data and logs
 data/*.csv
+data/archive.db
+data/archive.db-*
 data/firefox-profile/
 *.log
 
