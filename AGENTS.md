@@ -60,6 +60,9 @@ Lightweight `unittest` coverage is in `tests/`; there is no configured CI workfl
 - Treat `data/boreen.db` as user data. Never delete, reset or migrate it destructively.
 - Keep `data/archive.db` separate from `data/boreen.db`; the archive scraper must never open or alter the personal journey database.
 - Keep archive collection read-only against Boreen, with a delay, timeout, limited retries, and validation before successful persistence.
+- Automatic archive sync must run only after personal results are saved and the timed question workflow is finished; catch sync failures so gameplay success is preserved.
+- Use Boreen's current issue number for that edition and never request the active journey. Retry the immediate predecessor each run and cool down older 404s.
+- `BOREEN_ARCHIVE_SYNC=0` disables automatic sync; the standalone archive CLI must remain usable.
 - Back up local data before any schema migration that could alter stored records.
 - Do not expose session cookies, profile contents, credentials or private player information in logs.
 

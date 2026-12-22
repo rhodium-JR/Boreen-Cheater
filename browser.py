@@ -1,6 +1,7 @@
 """Playwright workflow for testing Boreen in an isolated Firefox session."""
 
 import csv
+import os
 import time
 import re
 import uuid
@@ -350,6 +351,25 @@ def print_journey_statistics(
             "miles per question"
         )
 
+
+def sync_historical_archive(region: str, current_journey_number: str | int | None) -> None:
+    """Best-effort archive maintenance after personal results are saved."""
+    sync_setting = os.getenv("BOREEN_ARCHIVE_SYNC", "1").strip().casefold()
+    if sync_setting in {"0", "false", "no", "off"}:
+        print(f"Historical archive — {region}: automatic sync disabled.")
+        return
+    if current_journey_number is None:
+        print(f"Historical archive — {region}: current journey number unavailable; sync skipped.")
+        return
+    try:
+        from archive_scraper import sync_region_archives
+
+        sync_region_archives(region, int(current_journey_number))
+    except Exception as exc:
+        # Archive network/storage failures must not turn a saved game result
+        # into a failed gameplay run.
+        print(f"Historical archive — {region}: update failed ({exc}). Will retry next run.")
+
 def run_journey(
     boreen_url: str = BOREEN_URL,
     region: str = "England",
@@ -359,6 +379,8 @@ def run_journey(
     auto_start: bool = True,
 ) -> None:
     """Run a Boreen journey using a persistent or temporary Firefox session."""
+    journey_completed = False
+    completed_issue_number: str | None = None
     # Start Playwright's synchronous browser controller.
     with sync_playwright() as playwright:
         # Create the profile folder without deleting saved login data.
@@ -427,6 +449,7 @@ def run_journey(
             context.close()
             if browser is not None:
                 browser.close()
+            sync_historical_archive(region, issue_number)
             return
 
         # Start or continue the journey automatically.
@@ -463,6 +486,7 @@ def run_journey(
             context.close()
             if browser is not None:
                 browser.close()
+            sync_historical_archive(region, issue_number)
             return
 
         # Detect an active question or an interrupted score screen.
@@ -884,6 +908,8 @@ def run_journey(
 
                 # Store the final total and score consistency result.
                 db.save_final_result(region, final_total, scores_match)
+                journey_completed = True
+                completed_issue_number = issue_number
 
                 # Report any discrepancy between local and Boreen totals.
                 if scores_match is False:
@@ -938,3 +964,7 @@ def run_journey(
         # Close the temporary browser when using private mode.
         if browser is not None:
             browser.close()
+
+    # Archive requests run only after the timed journey and browser are closed.
+    if journey_completed:
+        sync_historical_archive(region, completed_issue_number)

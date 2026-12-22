@@ -111,6 +111,17 @@ def journey_record(region: str, journey_number: int) -> sqlite3.Row | None:
         ).fetchone()
 
 
+def latest_successful_journey(region: str) -> int | None:
+    """Return the greatest successfully archived journey number for an edition."""
+    with connect() as connection:
+        value = connection.execute(
+            """SELECT MAX(journey_number) FROM archive_journeys
+               WHERE region = ? AND scrape_status = 'success'""",
+            (region,),
+        ).fetchone()[0]
+    return int(value) if value is not None else None
+
+
 def save_journey(
     region: str,
     journey_number: int,

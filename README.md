@@ -133,7 +133,7 @@ The scraper validates that each page has seven numbered questions and at least
 one answer for each question. It checks the count shown for collapsed answer
 lists, stores every published scoring tier, and only marks a journey successful
 after validation. Unavailable and malformed pages are recorded and retried on
-the next run. The delay, timeout, and retry count can be adjusted with
+later runs. The delay, timeout, and retry count can be adjusted with
 `--delay`, `--timeout`, and `--retries`.
 
 `archive_journeys` stores per-edition journey metadata and the calculated
@@ -148,3 +148,24 @@ Run the local parser and database tests with:
 ```powershell
 py -m unittest discover -s tests -v
 ```
+
+### Automatic archive synchronisation
+
+After a regional journey's personal result has been saved, the shared game
+workflow checks older journey numbers for that region and collects missing
+published archives through the same scraper and database code. It also runs
+when Boreen opens an already completed result page. The current active journey
+is never requested. The immediately preceding archive is checked each run;
+older 404 pages are retried after a 20-hour cooldown. Network or archive errors
+are reported without changing the saved gameplay result.
+
+Automatic synchronisation is enabled by default. To disable it for a PowerShell
+session, set:
+
+```powershell
+$env:BOREEN_ARCHIVE_SYNC = "0"
+py All.py
+```
+
+Set it to `1`, or open a new PowerShell session, to enable synchronisation
+again. The standalone `archive_scraper.py` command remains available.

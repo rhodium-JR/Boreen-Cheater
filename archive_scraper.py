@@ -8,7 +8,7 @@ import sys
 import time
 import unicodedata
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urljoin
 
@@ -27,6 +27,8 @@ INITIAL_END_JOURNEY = 41
 REQUEST_TIMEOUT_SECONDS = 20
 REQUEST_DELAY_SECONDS = 1.0
 MAX_RETRIES = 2
+UNAVAILABLE_RETRY_AFTER = timedelta(hours=20)
+_SYNC_ATTEMPTED: set[tuple[str, int]] = set()
 
 
 class ArchiveParseError(ValueError):
@@ -388,10 +390,20 @@ def scrape_archives(
     delay: float = REQUEST_DELAY_SECONDS,
     timeout: float = REQUEST_TIMEOUT_SECONDS,
     retries: int = MAX_RETRIES,
+    journey_numbers: list[int] | None = None,
+    show_progress: bool = True,
+    show_summary: bool = True,
 ) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
     """Scrape a range of journeys for selected regions and print a summary."""
     if start < 1 or end < start:
         raise ValueError("Journey range must satisfy 1 <= start <= end")
+    numbers = (
+        list(range(start, end + 1))
+        if journey_numbers is None
+        else list(dict.fromkeys(journey_numbers))
+    )
+    if any(number < start or number > end for number in numbers):
+        raise ValueError("Every requested journey number must be inside the supplied range")
     archive_db.initialise()
     successes = {key: 0 for key in region_keys}
     skipped = {key: 0 for key in region_keys}
@@ -400,7 +412,7 @@ def scrape_archives(
     try:
         for region_key in region_keys:
             region_name = REGIONS[region_key]["name"]
-            for journey_number in range(start, end + 1):
+            for journey_number in numbers:
                 url = _archive_url(region_key, journey_number)
                 existing = archive_db.journey_record(region_name, journey_number)
                 if (
@@ -410,10 +422,12 @@ def scrape_archives(
                     and not force
                 ):
                     skipped[region_key] += 1
-                    print(f"{region_name} | Journey {journey_number:03d} | already collected, skipped")
+                    if show_progress:
+                        print(f"{region_name} | Journey {journey_number:03d} | already collected, skipped")
                     continue
 
-                print(f"{region_name} | Journey {journey_number:03d} | fetching {url}")
+                if show_progress:
+                    print(f"{region_name} | Journey {journey_number:03d} | fetching {url}")
                 try:
                     html = scraper.fetch(url)
                     parsed = parse_archive_html(html, journey_number)
@@ -433,21 +447,157 @@ def scrape_archives(
                         region_name, journey_number, url, status, message
                     )
                     failed[region_key] += 1
-                    print(f"  {status}: {message}")
+                    if show_progress:
+                        print(f"  {status}: {message}")
                 except (requests.RequestException, ArchiveParseError) as exc:
                     archive_db.record_failure(
                         region_name, journey_number, url, "failed", str(exc)
                     )
                     failed[region_key] += 1
-                    print(f"  failed: {exc}")
+                    if show_progress:
+                        print(f"  failed: {exc}")
                 else:
                     successes[region_key] += 1
-                    _progress_line(region_name, journey_number, parsed)
+                    if show_progress:
+                        _progress_line(region_name, journey_number, parsed)
     finally:
         scraper.close()
 
-    _print_summary(region_keys, successes, skipped, failed)
+    if show_summary:
+        _print_summary(region_keys, successes, skipped, failed)
     return successes, skipped, failed
+
+
+def sync_region_archives(
+    region_name: str,
+    current_journey_number: int,
+) -> dict[str, int | None]:
+    """Collect missing published journeys older than the active journey.
+
+    Successfully archived journeys are skipped. Missing or previously
+    unavailable numbers are considered once in descending order for this
+    process run, so recent journeys are checked first and one unavailable page
+    is never requested twice by repeated calls in the same process.
+    """
+    region_key = next(
+        (key for key, config in REGIONS.items() if config["name"] == region_name),
+        None,
+    )
+    if region_key is None:
+        raise ValueError(f"Unknown Boreen region: {region_name}")
+    if current_journey_number < 1:
+        raise ValueError("Current journey number must be positive")
+
+    archive_db.initialise()
+    now = datetime.now(timezone.utc)
+
+    def is_retry_eligible(number: int) -> bool:
+        record = archive_db.journey_record(region_name, number)
+        if record is None:
+            return True
+        if record["scrape_status"] == "success":
+            return bool(record["last_error"])
+        if record["scrape_status"] != "unavailable":
+            return True
+        # Always check the immediately preceding journey once per process; it
+        # is the most likely newly published page. Older 404s get a cooldown.
+        if number == current_journey_number - 1:
+            return True
+        attempted_at = record["last_attempt_at"]
+        if not attempted_at:
+            return True
+        try:
+            last_attempt = datetime.fromisoformat(attempted_at)
+            if last_attempt.tzinfo is None:
+                last_attempt = last_attempt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return True
+        return now - last_attempt >= UNAVAILABLE_RETRY_AFTER
+
+    eligible_numbers = [
+        number
+        for number in range(current_journey_number - 1, 0, -1)
+        if (
+            (region_name, number) not in _SYNC_ATTEMPTED
+            and is_retry_eligible(number)
+        )
+    ]
+    for number in eligible_numbers:
+        _SYNC_ATTEMPTED.add((region_name, number))
+
+    before = archive_db.regional_statistics(region_name)
+    successes = {region_key: 0}
+    failed = {region_key: 0}
+    if eligible_numbers:
+        successes, _, failed = scrape_archives(
+            [region_key],
+            1,
+            current_journey_number - 1,
+            journey_numbers=eligible_numbers,
+            show_progress=False,
+            show_summary=False,
+        )
+    after = archive_db.regional_statistics(region_name)
+    latest_published = archive_db.latest_successful_journey(region_name)
+    expected_previous = current_journey_number - 1
+    expected_record = (
+        archive_db.journey_record(region_name, expected_previous)
+        if expected_previous > 0 else None
+    )
+    still_missing = [
+        number
+        for number in range(1, current_journey_number)
+        if (
+            (record := archive_db.journey_record(region_name, number)) is None
+            or record["scrape_status"] != "success"
+            or record["last_error"]
+        )
+    ]
+
+    new_journeys = successes[region_key]
+    new_questions = max(0, after["questions"] - before["questions"])
+    new_answers = max(0, after["answers"] - before["answers"])
+    if not new_journeys and not still_missing:
+        print(f"Historical archive — {region_name}: Up to date.")
+    else:
+        print(f"Historical archive update — {region_name}")
+        print(
+            "  Latest published journey: "
+            + (f"#{latest_published:03d}" if latest_published is not None else "not known")
+        )
+        print(f"  New journeys collected: {new_journeys}")
+        print(f"  New questions collected: {new_questions}")
+        print(f"  New answers collected: {new_answers:,}")
+        if (
+            expected_previous > 0
+            and expected_record is not None
+            and expected_record["scrape_status"] == "unavailable"
+        ):
+            print(
+                f"Historical archive — {region_name}: Journey #{expected_previous:03d} "
+                "not yet available. Will retry during the next run."
+            )
+        elif failed[region_key]:
+            print(
+                f"  {failed[region_key]} archive request(s) failed; "
+                "they will be retried during a later run."
+            )
+        elif still_missing:
+            print(
+                f"  {len(still_missing)} older journey(s) are still unavailable; "
+                "they will be retried during a later run."
+            )
+        else:
+            print("  Archive database successfully updated.")
+
+    return {
+        "latest_published": latest_published,
+        "new_journeys": new_journeys,
+        "new_questions": new_questions,
+        "new_answers": new_answers,
+        "failed": failed[region_key],
+        "missing": len(still_missing),
+    }
 
 
 def build_argument_parser() -> argparse.ArgumentParser:
