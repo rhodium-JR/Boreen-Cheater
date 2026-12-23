@@ -96,6 +96,16 @@ class RetrievalBenchmarkTests(unittest.TestCase):
         self.assertEqual("confidence_gated", profile["retrieval"])
         self.assertEqual(0.60, profile["confidence_threshold"])
 
+    def test_strategies_h_and_i_use_original_prompt_with_gated_retrieval(self):
+        broad = benchmark_solver.EXPERIMENTAL_STRATEGIES["H"]
+        selective = benchmark_solver.EXPERIMENTAL_STRATEGIES["I"]
+        for profile in (broad, selective):
+            self.assertEqual("original", profile["prompt"])
+            self.assertEqual("low", profile["reasoning"])
+            self.assertEqual("confidence_gated", profile["retrieval"])
+        self.assertEqual(0.18, broad["confidence_threshold"])
+        self.assertEqual(0.60, selective["confidence_threshold"])
+
     def test_journey_sampling_prefers_questions_not_used_before(self):
         for journey in (3, 4):
             archive_database.save_journey("England", journey, f"2025-01-0{journey}", "x", 100,

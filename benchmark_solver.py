@@ -33,6 +33,8 @@ EXPERIMENTAL_STRATEGIES = {
     "E": {"prompt": "improved", "reasoning": "low", "retrieval": "confidence_gated"},
     "F": {"prompt": "improved", "reasoning": "medium", "retrieval": "confidence_gated"},
     "G": {"prompt": "improved", "reasoning": "low", "retrieval": "confidence_gated", "confidence_threshold": 0.60},
+    "H": {"prompt": "original", "reasoning": "low", "retrieval": "confidence_gated", "confidence_threshold": 0.18},
+    "I": {"prompt": "original", "reasoning": "low", "retrieval": "confidence_gated", "confidence_threshold": 0.60},
 }
 DEFAULT_OUTPUT_TOKENS = {"low": 1100, "medium": 1300}
 
@@ -280,6 +282,8 @@ def run(args: argparse.Namespace) -> dict:
                 "C": "improved-prompt-v1-structured", "D": "improved-prompt-v1-structured",
                 "E": "improved-prompt-v1-retrieval-0.18-structured", "F": "improved-prompt-v1-retrieval-0.18-structured",
                 "G": "improved-prompt-v1-retrieval-0.60-structured",
+                "H": "production-prompt-v1-retrieval-0.18-structured",
+                "I": "production-prompt-v1-retrieval-0.60-structured",
             }.get(strategy, PROMPT_VERSION)
             if args.execute:
                 if prior_cost + usage_total["estimated_cost_usd"] + per_call_reserve > args.max_budget:
@@ -333,6 +337,7 @@ def run(args: argparse.Namespace) -> dict:
                 usage_total["output_tokens"] += output_tokens or 0
                 usage_total["estimated_cost_usd"] += cost
                 row.update(status="complete", reasoning=effort, candidates=answers,
+                           candidate_details=generated["candidates"],
                            result=scored, response_seconds=response_seconds,
                            token_usage={"input": input_tokens, "output": output_tokens,
                                         "estimated_input_tokens": generated.get("estimated_input_tokens")},
