@@ -62,6 +62,7 @@ def generate_candidates(
     max_input_tokens: int | None = None,
     api_max_retries: int | None = None,
     api_timeout_seconds: float | None = None,
+    enhanced_pool: bool = False,
 ) -> list[dict[str, str]] | dict:
     """Generate concise answers, prioritising rarity without sacrificing validity."""
     # Explain the game and regional answer strategy.
@@ -151,7 +152,27 @@ Popularity is an informed estimate, not measured Boreen data. Keep reasons brief
 Prioritise a fast, decisive answer over exhaustive analysis.
 """
 
-    # Optional benchmark-only additions; defaults preserve the production prompt.
+    if enhanced_pool:
+        prompt = prompt.replace(
+            "Quickly consider 15-20 different possible answers internally, without lengthy reasoning.",
+            "Internally consider approximately 20-30 different possible answers, without lengthy reasoning.",
+        ).replace(
+            "Explore different subcategories rather than producing three synonyms or famous examples.",
+            "Explore different interpretations and subcategories; avoid ten closely related variants of one answer.",
+        )
+        prompt = prompt.replace("""Ranking:
+- Rank the strongest rarity-and-validity balance first.
+- Candidate 1 should be the strangest answer that still has strong validity.
+- Candidate 2 should explore a different niche or subcategory, not a synonym.
+- Candidate 3 should be the safest high-confidence fallback, but still not the obvious default.
+- At least two candidates should be genuinely unusual rather than merely moderately uncommon.
+- Do not sacrifice answer validity just to maximise obscurity.""", """Provisional ranking:
+- Rank all ten candidates by the strongest credible balance of validity and low expected popularity.
+- Put unexpected but genuinely valid answers ahead of famous, obvious or frequently recalled examples.
+- Keep candidates diverse across interpretations and subcategories.
+- Do not sacrifice answer validity just to maximise obscurity.""")
+
+    # Optional benchmark-only additions; defaults preserve the original prompt.
     if experimental_prompt:
         prompt += """
 Experimental selection guidance:
@@ -239,3 +260,51 @@ Experimental selection guidance:
                 "output_tokens": getattr(usage, "output_tokens", None),
                 "estimated_input_tokens": estimated_input_tokens}
     return candidates
+
+
+def evaluate_candidate_pool(question: str, rule: str, region: str, candidates: list[dict], *,
+                            evaluation_timeout_seconds: float, max_input_tokens: int = 2500,
+                            max_output_tokens: int = 500) -> dict:
+    """Independently rank three candidates from a generated pool using Structured Outputs."""
+    prompt = f"""You are an independent Boreen answer evaluator. Assess each candidate separately.
+
+Region: {region}
+Question: {question}
+Acceptance rule: {rule or 'No additional rule supplied'}
+Candidate pool, in its provisional order (positions are one-based):
+{json.dumps(candidates, ensure_ascii=False)}
+
+Reject candidates that do not genuinely satisfy the question and rule. Identify misleading interpretations and factual errors. Estimate which valid answers ordinary players in this region are least likely to recall. Distinguish genuinely obscure answers from answers made unusual only by wording. Prefer rare, credible answers over obvious safe answers. Incorrect submissions carry no scoring penalty if time remains, but the first accepted answer is permanent.
+
+Return exactly three distinct position numbers from the supplied pool, in final submission order. Position one must be the strongest credible opportunity for a very high score; position two must be a different rare possibility; position three should be a more reliable fallback without unnecessarily choosing an obvious answer. Never invent or rewrite candidates. Return only the required JSON object."""
+    schema = {"type": "object", "additionalProperties": False,
+              "properties": {"selected_positions": {"type": "array", "items": {"type": "integer"},
+                              "minItems": 3, "maxItems": 3}},
+              "required": ["selected_positions"]}
+    output_format = {"type": "json_schema", "name": "boreen_candidate_selection", "strict": True, "schema": schema}
+    request = {"model": "gpt-6-luna", "input": prompt, "reasoning": {"effort": "low"},
+               "max_output_tokens": max_output_tokens, "text": {"format": output_format}}
+    estimated = conservative_input_token_estimate(prompt + json.dumps(request["text"], ensure_ascii=False))
+    if estimated > max_input_tokens:
+        raise InputTokenBudgetExceeded(
+            f"Conservative evaluator input estimate {estimated} exceeds the {max_input_tokens}-token budget; no API request was sent."
+        )
+    client = get_client(max_retries=0, timeout=evaluation_timeout_seconds)
+    response = client.responses.create(**request)
+    status = getattr(response, "status", None)
+    if status and status != "completed":
+        raise RuntimeError(f"Candidate evaluation did not complete (status={status}).")
+    if any(getattr(item, "refusal", None) for item in (getattr(response, "output", None) or [])):
+        raise RuntimeError("Candidate evaluation was refused.")
+    try:
+        result = json.loads(response.output_text)
+    except (json.JSONDecodeError, TypeError) as error:
+        raise RuntimeError("Candidate evaluation did not return valid structured JSON.") from error
+    positions = result.get("selected_positions") if isinstance(result, dict) else None
+    if (not isinstance(positions, list) or len(positions) != 3
+            or any(type(position) is not int or position < 1 or position > len(candidates) for position in positions)
+            or len(set(positions)) != 3):
+        raise RuntimeError("Candidate evaluation returned invalid or duplicate pool positions.")
+    usage = getattr(response, "usage", None)
+    return {"selected_positions": positions, "input_tokens": getattr(usage, "input_tokens", None),
+            "output_tokens": getattr(usage, "output_tokens", None), "estimated_input_tokens": estimated}

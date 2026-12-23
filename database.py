@@ -60,6 +60,9 @@ def connect() -> sqlite3.Connection:
             retrieval_seconds REAL, ai_seconds REAL, total_question_seconds REAL,
             input_tokens INTEGER, output_tokens INTEGER, estimated_cost_usd REAL,
             error TEXT, fallback_behavior TEXT, accepted_answer TEXT, actual_score INTEGER,
+            candidate_pool_json TEXT, original_candidate_order_json TEXT,
+            evaluator_selected_candidates_json TEXT, final_submission_order_json TEXT,
+            ai_calls_json TEXT, evaluation_changed_ranking INTEGER, evaluation_status TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS candidate_attempts (
@@ -71,6 +74,16 @@ def connect() -> sqlite3.Connection:
         CREATE INDEX IF NOT EXISTS idx_solver_runs_region_date ON solver_runs(region,game_date);
         CREATE INDEX IF NOT EXISTS idx_solver_attempt_run ON candidate_attempts(run_id);
     """)
+    solver_columns = {row["name"] for row in connection.execute("PRAGMA table_info(solver_runs)")}
+    solver_additions = {
+        "candidate_pool_json": "TEXT", "original_candidate_order_json": "TEXT",
+        "evaluator_selected_candidates_json": "TEXT", "final_submission_order_json": "TEXT",
+        "ai_calls_json": "TEXT", "evaluation_changed_ranking": "INTEGER",
+        "evaluation_status": "TEXT",
+    }
+    for column, sql_type in solver_additions.items():
+        if column not in solver_columns:
+            connection.execute(f"ALTER TABLE solver_runs ADD COLUMN {column} {sql_type}")
     return connection
 
 
@@ -164,8 +177,10 @@ def save_solver_run(metadata: dict, region: str, question_number: int, game_date
         connection.execute("""INSERT OR REPLACE INTO solver_runs(
           run_id,region,game_date,question_number,solver_mode,solver_version,model,prompt_version,
           reasoning_effort,retrieval_used,retrieval_confidence,evidence_json,provenance_json,candidates_json,
-          retrieval_seconds,ai_seconds,total_question_seconds,input_tokens,output_tokens,estimated_cost_usd,error,fallback_behavior
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+          retrieval_seconds,ai_seconds,total_question_seconds,input_tokens,output_tokens,estimated_cost_usd,error,fallback_behavior,
+          candidate_pool_json,original_candidate_order_json,evaluator_selected_candidates_json,final_submission_order_json,
+          ai_calls_json,evaluation_changed_ranking,evaluation_status
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
           metadata["run_id"], region, game_date, question_number, metadata.get("mode", "unknown"),
           metadata.get("solver_version"), metadata.get("model"), metadata.get("prompt_version"),
           metadata.get("reasoning_effort"), int(bool(metadata.get("retrieval_used"))),
@@ -173,7 +188,11 @@ def save_solver_run(metadata: dict, region: str, question_number: int, game_date
           encode(metadata.get("provenance", [])), encode(metadata.get("candidates", [])),
           metadata.get("retrieval_seconds"), metadata.get("ai_seconds"), metadata.get("total_question_seconds"),
           metadata.get("input_tokens"), metadata.get("output_tokens"), metadata.get("estimated_cost_usd"),
-          metadata.get("error"), metadata.get("fallback_behavior")))
+          metadata.get("error"), metadata.get("fallback_behavior"), encode(metadata.get("candidate_pool", [])),
+          encode(metadata.get("original_candidate_order", [])), encode(metadata.get("evaluator_selected_candidates", [])),
+          encode(metadata.get("final_submission_order", metadata.get("candidates", []))),
+          encode(metadata.get("ai_calls", [])), int(bool(metadata.get("evaluation_changed_ranking"))),
+          metadata.get("evaluation_status", "not_applicable")))
 
 
 def save_candidate_attempt(run_id: str, attempt_number: int, candidate_position: int | None,

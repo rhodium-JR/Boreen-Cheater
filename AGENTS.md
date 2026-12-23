@@ -85,12 +85,14 @@ Lightweight `unittest` coverage is in `tests/`; there is no configured CI workfl
 - Keep edition identity and game date in every journey/question query.
 
 ## Production and historical retrieval
-- Production defaults to the evaluated Strategy E profile via `BOREEN_SOLVER_MODE=historical`; preserve `BOREEN_SOLVER_MODE=legacy` for the original prompt path.
+- Production defaults to the enhanced two-stage original-prompt profile via `BOREEN_SOLVER_MODE=enhanced`. Preserve `legacy` for the original single-call solver and `historical` for the evaluated Strategy E profile.
+- Enhanced stage one generates a configurable pool (default 10) with the original prompt, low reasoning and Structured Outputs; stage two independently selects three pool positions. Do not send historical evidence in enhanced mode.
+- Bound evaluation with `BOREEN_ENHANCED_EVALUATION_TIMEOUT` (default 5 seconds) and the remaining question timer. On evaluator failure or insufficient time, submit the first-stage top three. Keep API retries disabled.
 - Keep production retrieval at the evaluated 0.18 confidence threshold and retain the model's candidate order. Do not introduce ranking or prompt changes without an explicit request.
-- Production historical mode uses GPT-6 Luna, low reasoning, three candidates, Structured Outputs, 1,100 output tokens and a conservative 2,500-token input preflight.
+- Enhanced mode uses GPT-6 Luna, low reasoning, a 10-candidate structured pool (1,800 output-token cap) and structured evaluator (500 output-token cap); both have a conservative 2,500-token input preflight. Historical mode uses the evaluated 1,100-token output cap.
 - Enforce `game_date < target_date` and exclude the active issue in every retrieval. If archive data is missing/outdated or retrieval fails, solve without evidence. Do not run archive analysis during timed gameplay.
 - Disable API retries. Any single no-evidence fallback is allowed only after an evidence-backed request failure and only when enough question time remains.
-- Persist solver settings, retrieval provenance, candidate objects/order, submissions, outcomes, timings, tokens and estimated cost in the personal database. Logging errors must not break gameplay. Historical old rows stay classified as unknown.
+- Persist solver settings, retrieval provenance, full candidate pool/order, evaluator selection, final order, per-call durations/tokens/cost, submissions and outcomes in the personal database. Logging errors must not break gameplay. Historical old rows stay classified as unknown.
 - Benchmark API work is separate from gameplay; never make paid benchmark calls or run live journeys as tests without explicit authorization.
 - Enforce `game_date < target_date` and exclude the target journey in every retrieval evaluation. Never use target answers when constructing or ranking retrieval candidates.
 - Preserve retrieval provenance and report abstentions separately from unmatched generated answers.

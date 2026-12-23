@@ -118,3 +118,10 @@ py -m compileall -q .
 - Regional and combined daily reports show configuration and observed question score/rate/error/time/cost summaries. Cost is an estimate based on saved token usage and the benchmark pricing assumption.
 - Local checks: `\.venv\Scripts\python.exe -m compileall -q .` and `\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Do not invoke a launcher for testing because that starts gameplay.
 - Known limitation: Boreen category is passed only when the existing visible `.play` text contains a `Category:` or `Topic:` label; no new DOM selector was introduced. A seven-day archive freshness window is an operational fallback guard, not a server publication guarantee.
+
+## Enhanced solver update
+- The latest user request changes the production default to `BOREEN_SOLVER_MODE=enhanced`; earlier Strategy E default notes above are superseded. `legacy` is the exact original single-call path; `historical` retains Strategy E.
+- Enhanced stage one reuses the original prompt with explicit ten-candidate diversity instructions (pool size configurable 3–20), GPT-6 Luna low reasoning and Structured Outputs. It uses 1,800 output tokens and a 2,500-token input preflight.
+- Stage two independently selects three one-based pool positions using Structured Outputs, low reasoning, no historical evidence, 500 output tokens and the same 2,500-token input preflight. It has a configurable 1–10 second deadline, default five seconds, further bounded by remaining question time. Failed/skipped evaluation preserves the first-stage top-three order.
+- API retries are disabled. The database migration adds candidate pool, original/evaluator/final order, per-call usage/cost/timing and evaluation-status fields while preserving prior run rows.
+- Added local tests for pool prompt, structured evaluator position validation, default mode, two-stage ordering, timer skips and evaluator fallback. Run the entire `unittest` suite and compile check after this update; no API or live-game activity is in scope.

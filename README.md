@@ -103,13 +103,20 @@ These files are excluded from Git.
 - A question result is marked confirmed when Boreen displays its score screen; missing earlier questions on a resumed daily journey are recorded as `code_error`.
 - The automated launcher clicks the homepage start/continue button when available. It reads the `.hud-q` question counter and uses the SQLite record for that region and date to recover missed questions. The final `.answers .qa` section is used to collect answer popularity and answer-count data. Headless mode requires each regional Firefox profile to already have a valid login if the site requires one.
 - Changes to Boreen's website may require selector updates.
-- Historical solving is the default (`BOREEN_SOLVER_MODE=historical`). It uses the
-  benchmarked GPT-6 Luna low-reasoning configuration, three structured candidates,
-  a 2,500-token input preflight limit, a 1,100-token output cap, and confidence-gated
-  archive evidence at threshold 0.18. Set `BOREEN_SOLVER_MODE=legacy` to restore
-  the original prompt path. The setting applies to every regional launcher and
+- Enhanced solving is the default (`BOREEN_SOLVER_MODE=enhanced`). Stage one uses
+  the original prompt, GPT-6 Luna, low reasoning, Structured Outputs and a pool of
+  ten diverse candidates. Stage two independently selects three candidates from
+  that pool, with a five-second maximum evaluation window. It does not retrieve or
+  include historical evidence. Set `BOREEN_SOLVER_MODE=legacy` for the exact
+  original three-candidate call, or `BOREEN_SOLVER_MODE=historical` for the
+  previously integrated Strategy E. The mode applies to every launcher and
   `All.py`.
-- Historical evidence is restricted to successful archives dated before the
+- Enhanced pool size and evaluation timeout can be set with
+  `BOREEN_ENHANCED_POOL_SIZE` (3–20; default 10) and
+  `BOREEN_ENHANCED_EVALUATION_TIMEOUT` (1–10 seconds; default 5). The evaluator
+  has its own 2,500-token conservative input preflight and 500-token output cap;
+  generation has a 2,500-token input preflight and 1,800-token output cap.
+- Historical-mode evidence is restricted to successful archives dated before the
   current game date and the active issue number is excluded. If the archive is
   missing, stale (no successful regional archive in the preceding seven days),
   or retrieval fails, the improved prompt runs without evidence. A failed request
@@ -117,7 +124,9 @@ These files are excluded from Git.
   still leaves at least eight seconds; API-level retries are disabled.
 - Solver diagnostics are stored additively in `data/boreen.db` (`solver_runs` and
   `candidate_attempts`). Existing rows are preserved and appear under the
-  `unknown` configuration in summaries. The regional journey report and `All.py`
+  `unknown` configuration in summaries. Enhanced rows include the full stage-one
+  pool, original order, evaluator selection, final order, per-call duration/tokens/
+  estimated cost, and evaluation status. The regional journey report and `All.py`
   show averages, answer rates, errors, timing and estimated API expenditure.
   Candidate/retrieval JSON includes historical provenance and all structured
   fields; API credentials are never stored.
@@ -257,9 +266,10 @@ Question scoring uses the first accepted candidate and labels an archive miss as
 unmatched, not confirmed invalid. `--questions` samples individual questions;
 no complete-journey performance is inferred from question averages.
 
-The production workflow now uses the evaluated historical Strategy E profile by
-default. Offline benchmark tools remain separate and do not change production
-settings. Set `BOREEN_SOLVER_MODE=legacy` for the previous original-prompt path.
+The production workflow defaults to the enhanced two-stage original-prompt mode.
+Offline benchmark tools remain separate and do not change production settings.
+Use `BOREEN_SOLVER_MODE=legacy` for the original single-call behavior or
+`BOREEN_SOLVER_MODE=historical` for Strategy E.
 Benchmark token caps default to 2,500 input tokens, 1,100 output tokens for low
 reasoning, and 1,300 output tokens for medium reasoning. These exceed the saved
 run's observed output maxima (846 low and 990 medium). The dry-run cost estimate
