@@ -33,6 +33,14 @@ EXPERIMENTAL_STRATEGIES = {
     "E": {"prompt": "improved", "reasoning": "low", "retrieval": "confidence_gated"},
     "F": {"prompt": "improved", "reasoning": "medium", "retrieval": "confidence_gated"},
 }
+DEFAULT_OUTPUT_TOKENS = {"low": 1100, "medium": 1300}
+
+
+def output_token_limit(reasoning: str, low: int = 1100, medium: int = 1300) -> int:
+    """Return the benchmark output cap for the selected reasoning effort."""
+    if reasoning not in ("low", "medium"):
+        raise ValueError(f"Unsupported benchmark reasoning effort: {reasoning}")
+    return medium if reasoning == "medium" else low
 
 
 def sample_questions(count: int, regions: list[str] | None = None, seed: int = 17) -> list[dict]:
@@ -140,6 +148,18 @@ def _load_completed(path: Path) -> set[tuple[int, str]]:
 
 def run(args: argparse.Namespace) -> dict:
     strategies = args.strategies or ["baseline", "reasoning", "historical", "combined"]
+    def strategy_effort(strategy: str) -> str:
+        profile = EXPERIMENTAL_STRATEGIES.get(strategy)
+        return profile["reasoning"] if profile else ("medium" if strategy in ("reasoning", "combined") else args.reasoning)
+
+    def strategy_output_limit(strategy: str) -> int:
+        if args.max_output_tokens is not None:
+            return args.max_output_tokens
+        return output_token_limit(strategy_effort(strategy), args.low_output_tokens, args.medium_output_tokens)
+
+    def strategy_reserve(strategy: str) -> float:
+        return (args.max_input_tokens * args.input_rate + strategy_output_limit(strategy) * args.output_rate) / 1_000_000
+
     selected_journeys = sample_journeys(args.journeys, args.regions, args.seed, not args.full_archive) if args.journeys else None
     questions = sample_questions(args.questions, args.regions, args.seed)
     if selected_journeys:
@@ -149,10 +169,10 @@ def run(args: argparse.Namespace) -> dict:
         if args.journeys == 20 and (len(questions) != 140 or Counter(region for region, _ in selected_journeys) != Counter({"England": 4, "Ireland": 4, "Scotland": 4, "Wales": 4, "USA": 4})):
             raise ValueError(f"Requested 20-journey all-region benchmark but archive yielded {len(questions)} questions and {len(selected_journeys)} journeys")
     completed_before = _load_completed(args.output / "results.jsonl")
-    planned = sum((q["question_id"], s) not in completed_before
-                  for q in questions for s in strategies)
-    per_call_reserve = (args.max_input_tokens * args.input_rate + args.max_output_tokens * args.output_rate) / 1_000_000
-    estimated_cost = planned * per_call_reserve
+    pending_pairs = [(q["question_id"], s) for q in questions for s in strategies
+                     if (q["question_id"], s) not in completed_before]
+    planned = len(pending_pairs)
+    estimated_cost = sum(strategy_reserve(s) for _, s in pending_pairs)
     result_file = args.output / "results.jsonl"
     selected_ids = {q["question_id"] for q in questions}
     prior_rows = []
@@ -176,14 +196,19 @@ def run(args: argparse.Namespace) -> dict:
         ))[:args.retry_failed_limit]
         retry_keys = set(retry_keys)
         planned = len(retry_keys)
-        estimated_cost = planned * per_call_reserve
+        estimated_cost = sum(strategy_reserve(s) for _, s in retry_keys)
     worst_cost = 0.0
     if args.execute:
         if args.max_calls is None or args.max_calls < planned + len(prior_attempts):
             raise ValueError(f"--execute requires --max-calls >= {planned + len(prior_attempts)} total planned plus previously attempted calls")
         if args.input_rate is None or args.output_rate is None or args.max_budget is None:
             raise ValueError("API execution requires pricing rates and --max-budget")
-        worst_cost = prior_cost + planned * per_call_reserve
+        retry_keys_for_cost = retry_keys if args.retry_failed_limit else set()
+        if retry_keys_for_cost:
+            pending_reserve = sum(strategy_reserve(s) for _, s in retry_keys_for_cost)
+        else:
+            pending_reserve = sum(strategy_reserve(s) for _, s in pending_pairs)
+        worst_cost = prior_cost + pending_reserve
         if worst_cost > args.max_budget:
             raise ValueError(f"Configured worst-case estimate ${worst_cost:.4f} exceeds budget ${args.max_budget:.4f}")
     args.output.mkdir(parents=True, exist_ok=True)
@@ -207,10 +232,13 @@ def run(args: argparse.Namespace) -> dict:
             if (item["question_id"], strategy) in completed or (args.retry_failed_limit and (item["question_id"], strategy) not in retry_keys):
                 continue
             profile = EXPERIMENTAL_STRATEGIES.get(strategy)
-            strategy_effort = profile["reasoning"] if profile else ("medium" if strategy in ("reasoning", "combined") else args.reasoning)
+            effort = strategy_effort(strategy)
+            output_limit = strategy_output_limit(strategy)
+            per_call_reserve = strategy_reserve(strategy)
             row = {"question_id": item["question_id"], "region": item["region"], "category": item["category"],
                    "journey_number": item["journey_number"], "cutoff_date": item["game_date"], "maximum_score": item["maximum_score"], "strategy": strategy,
-                   "model": args.model, "reasoning": strategy_effort, "prompt_version": PROMPT_VERSION,
+                   "model": args.model, "reasoning": effort, "max_output_tokens": output_limit,
+                   "prompt_version": PROMPT_VERSION,
                    "status": "not_run_dry_run", "retrieval_seconds": evidence["retrieval_seconds"],
                    "candidates": [], "score": None}
             row["strategy_prompt_version"] = {
@@ -224,7 +252,6 @@ def run(args: argparse.Namespace) -> dict:
                 if prior_cost + usage_total["estimated_cost_usd"] + per_call_reserve > args.max_budget:
                     raise RuntimeError("Stopped before the next API request because its reserved worst-case cost would exceed --max-budget")
                 import ai_solver
-                effort = strategy_effort
                 historical = profile["retrieval"] == "confidence_gated" if profile else strategy in ("historical", "combined")
                 improved = profile["prompt"] == "improved" if profile else strategy == "combined"
                 strategy_evidence = evidence
@@ -246,7 +273,7 @@ def run(args: argparse.Namespace) -> dict:
                         structured_output=bool(profile),
                         return_metadata=True,
                         model=args.model,
-                        max_output_tokens=args.max_output_tokens,
+                        max_output_tokens=output_limit,
                     )
                 except Exception as error:
                     row.update(status="failed_response", response_seconds=time.perf_counter()-call_started,
@@ -446,8 +473,11 @@ def main() -> None:
     parser.add_argument("--max-budget", type=float)
     parser.add_argument("--input-rate", type=float, default=0.10, help="USD per million input tokens; default is current GPT-6 Luna standard rate")
     parser.add_argument("--output-rate", type=float, default=0.50, help="USD per million output tokens; default is current GPT-6 Luna standard rate")
-    parser.add_argument("--max-input-tokens", type=int, default=3000)
-    parser.add_argument("--max-output-tokens", type=int, default=500)
+    parser.add_argument("--max-input-tokens", type=int, default=2500)
+    parser.add_argument("--low-output-tokens", type=int, default=DEFAULT_OUTPUT_TOKENS["low"])
+    parser.add_argument("--medium-output-tokens", type=int, default=DEFAULT_OUTPUT_TOKENS["medium"])
+    parser.add_argument("--max-output-tokens", type=int,
+                        help="Compatibility override: use this output cap for both reasoning efforts")
     parser.add_argument("--retry-failed-limit", type=int, default=0,
                         help="Retry at most this many previously failed response pairs (counts against --max-calls)")
     args = parser.parse_args()

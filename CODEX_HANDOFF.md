@@ -103,7 +103,8 @@ py -m compileall -q .
 - `archive_matching.py` separates strict scoring from conservative punctuation/article/qualifier/plural equivalence; approximate diagnostic matching always returns score zero.
 - `archive_retrieval.retrieve_experimental` keeps source provenance, weights answer evidence by source relevance, uses cutoff-only IDF and abstains below its configurable threshold. It is an experiment; the original function remains intact.
 - Benchmark profile names A–F separate prompt version, reasoning effort and confidence-gated retrieval. Profiles use opt-in structured response output; the live workflow is unchanged.
+- Benchmark API caps now default to 2,500 input tokens, 1,100 output tokens for low reasoning and 1,300 for medium reasoning. Dry-run cost estimates are strategy-specific; `--max-output-tokens` is an explicit compatibility override for both.
 - `ai_solver.generate_candidates` now checks completion/refusal and candidate shapes, and can request Structured Outputs when explicitly enabled. Historical failed records did not preserve response body/status/usage, so the cause of the 28 JSON parse failures in that run cannot be established from local artifacts.
 - Local same-date/live/archive comparison found 202 exact-question overlaps. Strict answer matching recognized 114 and agreed on score for 115. A conservative validated-equivalence diagnostic recognized more, but still left 31 positive live answers unmatched; inspect `live_archive_discrepancies.csv` before treating any rule as ground truth.
 - No API calls or live journeys were made during this follow-up. Run the full unittest suite and compile check before future edits.
-- Verification for this follow-up: 44 unittest tests passed; `compileall -q .`, `git diff --check`, and benchmark CLI help all completed successfully.
+- Verification for this follow-up: 45 unittest tests passed; `compileall -q .`, `git diff --check`, and benchmark CLI help all completed successfully.

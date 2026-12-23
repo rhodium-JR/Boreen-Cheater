@@ -86,6 +86,10 @@ class RetrievalBenchmarkTests(unittest.TestCase):
                           json.dumps({"question_id": 2, "strategy": "baseline", "status": "not_run_dry_run"}) + "\n")
         self.assertEqual({(1, "baseline")}, benchmark_solver._load_completed(output))
 
+    def test_benchmark_output_caps_cover_saved_low_and_medium_response_tails(self):
+        self.assertEqual(1100, benchmark_solver.output_token_limit("low"))
+        self.assertEqual(1300, benchmark_solver.output_token_limit("medium"))
+
 
 if __name__ == "__main__":
     unittest.main()

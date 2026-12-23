@@ -170,7 +170,7 @@ def retrieve_experimental(question: str, acceptance_rule: str = "", region: str 
                           category: str | None = None, cutoff_date: str | None = None,
                           exclude_journey: tuple[str, int] | None = None,
                           limits: RetrievalLimits = RetrievalLimits(),
-                          confidence_threshold: float = 0.12) -> dict:
+                          confidence_threshold: float = 0.18) -> dict:
     """Return confidence-gated, provenance-preserving historical evidence.
 
     This experimental path uses only pre-cutoff questions, IDF-weighted token

@@ -240,11 +240,16 @@ no complete-journey performance is inferred from question averages.
 
 The experimental prompt path is opt-in through `benchmark_solver.py`; the
 production workflow retains its default prompt, model and low reasoning effort.
+Benchmark token caps default to 2,500 input tokens, 1,100 output tokens for low
+reasoning, and 1,300 output tokens for medium reasoning. These exceed the saved
+run's observed output maxima (846 low and 990 medium). The dry-run cost estimate
+uses the effort-specific cap; `--max-output-tokens` remains an explicit override
+for both efforts.
 
 For offline investigation, the original retriever remains available beside an
 experimental confidence-gated path in `retrieve_experimental`. The experimental
 path carries question-level provenance, relevance-weights candidate scores and
-returns no candidates below its confidence threshold. It still uses strict
+returns no candidates below its development-selected 0.18 confidence threshold. It still uses strict
 historical date cutoffs and excludes the benchmark target journey. The six
 factor-separated benchmark profiles are `A`–`F` (original/improved prompt ×
 low/medium reasoning, with retrieval enabled only for E/F). Run them explicitly
