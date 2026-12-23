@@ -90,6 +90,22 @@ class RetrievalBenchmarkTests(unittest.TestCase):
         self.assertEqual(1100, benchmark_solver.output_token_limit("low"))
         self.assertEqual(1300, benchmark_solver.output_token_limit("medium"))
 
+    def test_strategy_g_uses_high_confidence_low_reasoning_profile(self):
+        profile = benchmark_solver.EXPERIMENTAL_STRATEGIES["G"]
+        self.assertEqual("low", profile["reasoning"])
+        self.assertEqual("confidence_gated", profile["retrieval"])
+        self.assertEqual(0.60, profile["confidence_threshold"])
+
+    def test_journey_sampling_prefers_questions_not_used_before(self):
+        for journey in (3, 4):
+            archive_database.save_journey("England", journey, f"2025-01-0{journey}", "x", 100,
+                                          [question("Name a mammal", "Any mammal", [{"text": "Otter", "score": 100}], 1)])
+        with archive_database.connect() as db:
+            excluded = {db.execute("SELECT question_id FROM archive_questions WHERE region='England' AND journey_number=3").fetchone()[0]}
+        selected = benchmark_solver.sample_journeys(1, regions=["England"], seed=2,
+                                                     latter_half=True, excluded_question_ids=excluded)
+        self.assertEqual([("England", 4)], selected)
+
 
 if __name__ == "__main__":
     unittest.main()

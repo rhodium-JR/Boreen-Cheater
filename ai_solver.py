@@ -1,13 +1,32 @@
 """OpenAI-powered candidate generation for Boreen."""
 
 import json
+import math
 import os
+import re
 
 from dotenv import load_dotenv
 from openai import OpenAI
 
 
-def get_client() -> OpenAI:
+class InputTokenBudgetExceeded(RuntimeError):
+    """Raised before sending a request whose conservative input estimate is too high."""
+
+
+def conservative_input_token_estimate(text: str) -> int:
+    """Estimate request input tokens without downloading a model tokenizer.
+
+    Word/punctuation splitting intentionally overcounts ordinary BPE pieces;
+    a 0.75 calibration factor is followed by 64 tokens of framing/schema
+    headroom. Local saved usage showed the uncalibrated split to be about 2x
+    actual input. This is a conservative preflight guard, not billing usage.
+    """
+    pieces = re.findall(r"[A-Za-z0-9]+|[^\sA-Za-z0-9]", text)
+    base = sum(max(1, math.ceil(len(piece.encode("utf-8")) / 3.5)) for piece in pieces)
+    return math.ceil(base * 0.75) + 64
+
+
+def get_client(max_retries: int | None = None) -> OpenAI:
     """Create an OpenAI client using the local environment key."""
     # Load private settings from the local .env file.
     load_dotenv()
@@ -20,7 +39,10 @@ def get_client() -> OpenAI:
         raise RuntimeError("OPENAI_API_KEY is missing. Add it to your .env file.")
 
     # Return an authenticated OpenAI client.
-    return OpenAI(api_key=api_key)
+    options = {"api_key": api_key}
+    if max_retries is not None:
+        options["max_retries"] = max_retries
+    return OpenAI(**options)
 
 
 def generate_candidates(
@@ -35,11 +57,10 @@ def generate_candidates(
     model: str = "gpt-6-luna",
     max_output_tokens: int = 500,
     structured_output: bool = False,
+    max_input_tokens: int | None = None,
+    api_max_retries: int | None = None,
 ) -> list[dict[str, str]] | dict:
     """Generate concise answers, prioritising rarity without sacrificing validity."""
-    # Create the OpenAI client.
-    client = get_client()
-
     # Explain the game and regional answer strategy.
     prompt = f"""
 You are an expert answer strategist for Boreen, a regional daily trivia game.
@@ -159,6 +180,16 @@ Experimental selection guidance:
                             "validity_confidence": {"type": "string", "enum": ["low", "medium", "high"]}},
                         "required": ["answer", "reason", "popularity", "validity_confidence"]}}},
                 "required": ["candidates"]}}}
+    if max_input_tokens is not None:
+        schema_text = json.dumps(request.get("text", {}), ensure_ascii=False)
+        estimated_input_tokens = conservative_input_token_estimate(prompt + "\n" + schema_text)
+        if estimated_input_tokens > max_input_tokens:
+            raise InputTokenBudgetExceeded(
+                f"Conservative input estimate {estimated_input_tokens} exceeds the {max_input_tokens}-token budget; no API request was sent."
+            )
+    else:
+        estimated_input_tokens = None
+    client = get_client() if api_max_retries is None else get_client(max_retries=api_max_retries)
     response = client.responses.create(**request)
 
     # Parse the model's structured text response.
@@ -194,5 +225,6 @@ Experimental selection guidance:
         usage = getattr(response, "usage", None)
         return {"candidates": candidates,
                 "input_tokens": getattr(usage, "input_tokens", None),
-                "output_tokens": getattr(usage, "output_tokens", None)}
+                "output_tokens": getattr(usage, "output_tokens", None),
+                "estimated_input_tokens": estimated_input_tokens}
     return candidates

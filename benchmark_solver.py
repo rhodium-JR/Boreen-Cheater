@@ -32,6 +32,7 @@ EXPERIMENTAL_STRATEGIES = {
     "D": {"prompt": "improved", "reasoning": "medium", "retrieval": "none"},
     "E": {"prompt": "improved", "reasoning": "low", "retrieval": "confidence_gated"},
     "F": {"prompt": "improved", "reasoning": "medium", "retrieval": "confidence_gated"},
+    "G": {"prompt": "improved", "reasoning": "low", "retrieval": "confidence_gated", "confidence_threshold": 0.60},
 }
 DEFAULT_OUTPUT_TOKENS = {"low": 1100, "medium": 1300}
 
@@ -78,28 +79,35 @@ def sample_questions(count: int, regions: list[str] | None = None, seed: int = 1
 
 
 def sample_journeys(count: int, regions: list[str] | None = None, seed: int = 17,
-                    latter_half: bool = True) -> list[tuple[str, int]]:
-    """Select complete journeys evenly by region, favouring later archive rows."""
+                    latter_half: bool = True,
+                    excluded_question_ids: set[int] | None = None) -> list[tuple[str, int]]:
+    """Select journeys by region, optionally minimising prior question overlap."""
     with archive_database.connect() as db:
-        sql = "SELECT region,journey_number FROM archive_journeys WHERE scrape_status='success'"
+        sql = """SELECT j.region,j.journey_number,q.question_id FROM archive_journeys j
+                 JOIN archive_questions q USING(region,journey_number)
+                 WHERE j.scrape_status='success'"""
         args = []
         if regions:
-            sql += " AND region IN (" + ",".join("?" for _ in regions) + ")"
+            sql += " AND j.region IN (" + ",".join("?" for _ in regions) + ")"
             args.extend(regions)
-        sql += " ORDER BY region,journey_number"
+        sql += " ORDER BY j.region,j.journey_number,q.question_number"
         rows = [tuple(row) for row in db.execute(sql, args)]
     randomizer = random.Random(seed)
-    groups = defaultdict(list)
-    for row in rows:
-        groups[row[0]].append(row)
-    for group in groups.values():
-        group.sort(key=lambda item: item[1])
+    grouped_ids = defaultdict(lambda: defaultdict(set))
+    for region, journey_number, question_id in rows:
+        grouped_ids[region][journey_number].add(question_id)
+    groups = {}
+    for region, by_journey in grouped_ids.items():
+        group = [(region, journey) for journey in sorted(by_journey)]
         if latter_half:
             group = group[len(group)//2:]
-        groups[group[0][0] if group else ""] = group
-    groups.pop("", None)
-    for group in groups.values():
-        randomizer.shuffle(group)
+        if excluded_question_ids is not None:
+            randomizer.shuffle(group)
+            group.sort(key=lambda pair: sum(qid in excluded_question_ids for qid in by_journey[pair[1]]), reverse=True)
+        groups[region] = group
+    if excluded_question_ids is None:
+        for group in groups.values():
+            randomizer.shuffle(group)
     chosen = []
     keys = sorted(groups)
     if keys:
@@ -148,6 +156,10 @@ def _load_completed(path: Path) -> set[tuple[int, str]]:
 
 def run(args: argparse.Namespace) -> dict:
     strategies = args.strategies or ["baseline", "reasoning", "historical", "combined"]
+    if args.smoke_test and (not args.execute or not args.journeys):
+        raise ValueError("--smoke-test requires --execute and a complete --journeys sample")
+    if args.smoke_test and set(strategies) != {"A", "C", "E", "G"}:
+        raise ValueError("--smoke-test must cover exactly strategies A, C, E and G")
     def strategy_effort(strategy: str) -> str:
         profile = EXPERIMENTAL_STRATEGIES.get(strategy)
         return profile["reasoning"] if profile else ("medium" if strategy in ("reasoning", "combined") else args.reasoning)
@@ -160,7 +172,12 @@ def run(args: argparse.Namespace) -> dict:
     def strategy_reserve(strategy: str) -> float:
         return (args.max_input_tokens * args.input_rate + strategy_output_limit(strategy) * args.output_rate) / 1_000_000
 
-    selected_journeys = sample_journeys(args.journeys, args.regions, args.seed, not args.full_archive) if args.journeys else None
+    excluded_question_ids = None
+    if args.exclude_question_ids_file:
+        excluded_question_ids = {int(value) for value in args.exclude_question_ids_file.read_text(encoding="utf-8").split()}
+    selected_journeys = sample_journeys(
+        args.journeys, args.regions, args.seed, not args.full_archive, excluded_question_ids
+    ) if args.journeys else None
     questions = sample_questions(args.questions, args.regions, args.seed)
     if selected_journeys:
         wanted = set(selected_journeys)
@@ -168,6 +185,8 @@ def run(args: argparse.Namespace) -> dict:
                      if (q["region"], q["journey_number"]) in wanted]
         if args.journeys == 20 and (len(questions) != 140 or Counter(region for region, _ in selected_journeys) != Counter({"England": 4, "Ireland": 4, "Scotland": 4, "Wales": 4, "USA": 4})):
             raise ValueError(f"Requested 20-journey all-region benchmark but archive yielded {len(questions)} questions and {len(selected_journeys)} journeys")
+        if args.smoke_test:
+            questions = questions[:1]
     completed_before = _load_completed(args.output / "results.jsonl")
     pending_pairs = [(q["question_id"], s) for q in questions for s in strategies
                      if (q["question_id"], s) not in completed_before]
@@ -213,10 +232,23 @@ def run(args: argparse.Namespace) -> dict:
             raise ValueError(f"Configured worst-case estimate ${worst_cost:.4f} exceeds budget ${args.max_budget:.4f}")
     args.output.mkdir(parents=True, exist_ok=True)
     if selected_journeys:
+        overlap_rows = []
+        if excluded_question_ids is not None:
+            with archive_database.connect() as db:
+                for region, journey in selected_journeys:
+                    overlap = db.execute(
+                        "SELECT COUNT(*) FROM archive_questions WHERE region=? AND journey_number=? AND question_id IN (" +
+                        (",".join("?" for _ in excluded_question_ids) or "NULL") + ")",
+                        (region, journey, *sorted(excluded_question_ids)),
+                    ).fetchone()[0]
+                    overlap_rows.append({"region": region, "journey_number": journey,
+                                         "previously_used_question_count": overlap})
         manifest = {"seed": args.seed, "regions": args.regions or ["England", "Ireland", "Scotland", "Wales", "USA"],
                     "journeys": [{"region": region, "journey_number": journey} for region, journey in selected_journeys],
                     "strategies": strategies, "questions": len(questions), "historical_cutoff": "strictly before each target game's date",
-                    "model": args.model, "reasoning": args.reasoning}
+                    "model": args.model, "reasoning": args.reasoning,
+                    "excluded_question_ids_file": str(args.exclude_question_ids_file) if args.exclude_question_ids_file else None,
+                    "journey_overlap": overlap_rows, "smoke_test": bool(args.smoke_test)}
         (args.output / "sample_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     completed = _load_completed(result_file)
     retrieval_times = []
@@ -246,7 +278,8 @@ def run(args: argparse.Namespace) -> dict:
                 "historical": "production-prompt-plus-history-v1", "combined": "adaptive-prompt-plus-history-v1",
                 "A": "production-prompt-v1-structured", "B": "production-prompt-v1-structured",
                 "C": "improved-prompt-v1-structured", "D": "improved-prompt-v1-structured",
-                "E": "improved-prompt-v1-retrieval-structured", "F": "improved-prompt-v1-retrieval-structured",
+                "E": "improved-prompt-v1-retrieval-0.18-structured", "F": "improved-prompt-v1-retrieval-0.18-structured",
+                "G": "improved-prompt-v1-retrieval-0.60-structured",
             }.get(strategy, PROMPT_VERSION)
             if args.execute:
                 if prior_cost + usage_total["estimated_cost_usd"] + per_call_reserve > args.max_budget:
@@ -255,10 +288,13 @@ def run(args: argparse.Namespace) -> dict:
                 historical = profile["retrieval"] == "confidence_gated" if profile else strategy in ("historical", "combined")
                 improved = profile["prompt"] == "improved" if profile else strategy == "combined"
                 strategy_evidence = evidence
+                row["retrieval_threshold"] = profile.get("confidence_threshold", 0.18) if profile and historical else None
                 if historical and profile:
+                    threshold = profile.get("confidence_threshold", 0.18)
                     strategy_evidence = retrieve_experimental(
                         item["question_text"], item["acceptance_rule"] or "", item["region"],
-                        item["category"], item["game_date"], (item["region"], item["journey_number"]))
+                        item["category"], item["game_date"], (item["region"], item["journey_number"]),
+                        confidence_threshold=threshold)
                     evidence_arg = evidence_text(strategy_evidence) if not strategy_evidence["abstained"] else ""
                 elif not historical:
                     evidence_arg = ""
@@ -271,9 +307,12 @@ def run(args: argparse.Namespace) -> dict:
                         reasoning_effort=effort, additional_evidence=evidence_arg,
                         experimental_prompt=improved,
                         structured_output=bool(profile),
+                        count=3,
                         return_metadata=True,
                         model=args.model,
                         max_output_tokens=output_limit,
+                        max_input_tokens=args.max_input_tokens,
+                        api_max_retries=0,
                     )
                 except Exception as error:
                     row.update(status="failed_response", response_seconds=time.perf_counter()-call_started,
@@ -295,15 +334,17 @@ def run(args: argparse.Namespace) -> dict:
                 usage_total["estimated_cost_usd"] += cost
                 row.update(status="complete", reasoning=effort, candidates=answers,
                            result=scored, response_seconds=response_seconds,
-                           token_usage={"input": input_tokens, "output": output_tokens}, estimated_cost_usd=cost)
+                           token_usage={"input": input_tokens, "output": output_tokens,
+                                        "estimated_input_tokens": generated.get("estimated_input_tokens")},
+                           estimated_cost_usd=cost)
                 row["historical_question_contexts"] = [
                     {"region": q["region"], "journey_number": q["journey_number"],
                      "question_text": q["question_text"]}
-                    for q in evidence["question_matches"]
-                ] if historical else []
+                    for q in strategy_evidence["question_matches"]
+                ] if historical and not strategy_evidence.get("abstained", False) else []
                 row["historical_evidence_answers"] = [
-                    answer["answer"] for answer in evidence["high_scoring_candidates"] + evidence["associated_candidates"]
-                ] if historical else []
+                    answer["answer"] for answer in strategy_evidence["high_scoring_candidates"] + strategy_evidence["associated_candidates"]
+                ] if historical and not strategy_evidence.get("abstained", False) else []
                 observations.append({**row, **scored})
                 with result_file.open("a", encoding="utf-8") as file:
                     file.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -461,6 +502,10 @@ def main() -> None:
     parser.add_argument("--strategies", nargs="+", choices=(*STRATEGIES, *EXPERIMENTAL_STRATEGIES))
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--full-archive", action="store_true", help="Sample from both halves of each regional archive")
+    parser.add_argument("--exclude-question-ids-file", type=Path,
+                        help="UTF-8 file of archived question IDs to minimise overlap with")
+    parser.add_argument("--smoke-test", action="store_true",
+                        help="Run only the first selected question across all requested strategies")
     parser.add_argument("--model", default="gpt-6-luna")
     parser.add_argument("--reasoning", default="low")
     parser.add_argument("--historical-questions", type=int, default=5)
