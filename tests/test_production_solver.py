@@ -1,0 +1,71 @@
+"""Local, no-network regression tests for the production solver wrapper."""
+
+import unittest
+from unittest.mock import patch
+
+import production_solver
+
+
+class ProductionSolverTests(unittest.TestCase):
+    def candidate_result(self):
+        return {"candidates": [{"answer": str(i), "reason": "fits", "popularity": "low",
+                                "validity_confidence": "high"} for i in range(3)],
+                "input_tokens": 30, "output_tokens": 50}
+
+    def test_historical_mode_is_default_and_uses_evaluated_settings(self):
+        with patch.dict("os.environ", {}, clear=True), \
+             patch.object(production_solver, "archive_is_fresh", return_value=True), \
+             patch.object(production_solver.archive_retrieval, "retrieve_experimental", return_value={
+                 "confidence": .8, "abstained": False, "retrieval_seconds": .01,
+                 "high_scoring_candidates": [{"answer": "Prior"}], "question_matches": []}) as retrieve, \
+             patch.object(production_solver.archive_retrieval, "evidence_text", return_value="evidence"), \
+             patch.object(production_solver, "generate_candidates", return_value=self.candidate_result()) as generate:
+            result = production_solver.solve_question("Question", "Rule", "England", remaining_seconds=20,
+                                                       active_journey=42, cutoff_date="2026-12-17")
+        self.assertEqual("historical", result["mode"])
+        self.assertTrue(result["retrieval_used"])
+        kwargs = generate.call_args.kwargs
+        self.assertTrue(kwargs["structured_output"])
+        self.assertTrue(kwargs["experimental_prompt"])
+        self.assertEqual(1100, kwargs["max_output_tokens"])
+        self.assertEqual(2500, kwargs["max_input_tokens"])
+        self.assertEqual(0, kwargs["api_max_retries"])
+        retrieval_call = retrieve.call_args
+        self.assertEqual(("England", 42), retrieval_call.args[5])
+        self.assertEqual(.18, retrieval_call.kwargs["confidence_threshold"])
+
+    def test_missing_archive_still_makes_one_no_evidence_call(self):
+        with patch.dict("os.environ", {}, clear=True), \
+             patch.object(production_solver, "archive_is_fresh", return_value=False), \
+             patch.object(production_solver, "generate_candidates", return_value=self.candidate_result()) as generate:
+            result = production_solver.solve_question("Q", "R", "England", remaining_seconds=20)
+        self.assertEqual(3, len(result["candidates"]))
+        self.assertFalse(result["retrieval_used"])
+        generate.assert_called_once()
+        self.assertEqual("", generate.call_args.kwargs["additional_evidence"])
+
+    def test_insufficient_time_prevents_api_call(self):
+        with patch.dict("os.environ", {"BOREEN_SOLVER_MODE": "legacy"}), \
+             patch.object(production_solver, "generate_candidates") as generate:
+            result = production_solver.solve_question("Q", "R", "England", remaining_seconds=7.9)
+        generate.assert_not_called()
+        self.assertIn("insufficient question time", result["error"])
+
+    def test_generation_failure_with_evidence_retries_once_without_evidence_when_time_allows(self):
+        responses = [RuntimeError("failure"), self.candidate_result()]
+        with patch.dict("os.environ", {}, clear=True), \
+             patch.object(production_solver, "archive_is_fresh", return_value=True), \
+             patch.object(production_solver.archive_retrieval, "retrieve_experimental", return_value={
+                 "confidence": .8, "abstained": False, "retrieval_seconds": 0,
+                 "high_scoring_candidates": [{"answer": "Prior"}], "question_matches": []}), \
+             patch.object(production_solver.archive_retrieval, "evidence_text", return_value="evidence"), \
+             patch.object(production_solver, "generate_candidates", side_effect=responses) as generate:
+            result = production_solver.solve_question("Q", "R", "England", remaining_seconds=20)
+        self.assertEqual(2, generate.call_count)
+        self.assertEqual("evidence", generate.call_args_list[0].kwargs["additional_evidence"])
+        self.assertEqual("", generate.call_args_list[1].kwargs["additional_evidence"])
+        self.assertIn("retried_once_without_historical_evidence", result["fallback_behavior"])
+
+
+if __name__ == "__main__":
+    unittest.main()

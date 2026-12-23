@@ -10,7 +10,7 @@ from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
-from ai_solver import generate_candidates
+from production_solver import solve_question
 import database as db
 
 # Selectors confirmed from the Boreen page inspection.
@@ -168,12 +168,20 @@ def save_attempt(
             )
     except PermissionError:
         # Keep the run alive when Excel or another app locks the CSV.
-        print(
-            "WARNING: CSV is locked or read-only; result remains saved in SQLite.",
-            flush=True,
-        )
+        print("WARNING: CSV is locked or read-only; result remains saved in SQLite.", flush=True)
+    except OSError as exc:
+        print(f"WARNING: CSV attempt log unavailable ({type(exc).__name__}).", flush=True)
 
 
+def _log_candidate_attempt(metadata: dict, attempt_number: int, position: int | None,
+                           source: str, answer: str, outcome: str, feedback: str,
+                           elapsed: float) -> None:
+    """Record an attempt without allowing diagnostics to interrupt gameplay."""
+    try:
+        db.save_candidate_attempt(metadata["run_id"], attempt_number, position,
+                                  source, answer, outcome, feedback, elapsed)
+    except Exception as exc:
+        print(f"Candidate attempt logging unavailable ({type(exc).__name__}); continuing.")
 def safe_inner_text(locator, timeout_ms: int = 250) -> str:
     """Read locator text without stalling when page elements disappear."""
     # Read text with a short timeout to handle changing page elements.
@@ -343,6 +351,21 @@ def print_journey_statistics(
         )
     else:
         print("Historical average (last 10): not available yet.")
+
+    print("Solver performance (all recorded questions):")
+    for stats in db.solver_performance_summary(region):
+        score_text = f"{stats['average_question_score']:.1f}" if stats["average_question_score"] is not None else "n/a"
+        ai_text = f"{stats['average_ai_seconds']:.2f}s" if stats["average_ai_seconds"] is not None else "n/a"
+        retrieval_text = f"{stats['average_retrieval_seconds']:.3f}s" if stats["average_retrieval_seconds"] is not None else "n/a"
+        print(f"  {stats['mode']}: {stats['questions']} Qs, {score_text} average, "
+              f"100={stats['perfect_rate']:.1%}, 75+={stats['75_plus_rate']:.1%}, "
+              f"unsuccessful={stats['unsuccessful_rate']:.1%}, code errors={stats['code_error_rate']:.1%}, "
+              f"AI={ai_text}, retrieval={retrieval_text}, estimated cost=${stats['estimated_cost_usd']:.4f}")
+    for stats in db.solver_journey_summary(region):
+        avg_total = f"{stats['average_journey_score']:.1f}" if stats["average_journey_score"] is not None else "n/a"
+        rates = stats["rates"]
+        print(f"  {stats['mode']} completed journeys: {stats['journeys']}, average={avg_total}, "
+              f"625/650/675/700+={rates[625]:.1%}/{rates[650]:.1%}/{rates[675]:.1%}/{rates[700]:.1%}")
 
     # Compare today's question average with the all-time question average.
     if average is not None and historical_average is not None:
@@ -614,10 +637,24 @@ def run_journey(
             print(f"\\n========== QUESTION {question_number}/7 ==========")
             print(f"Question: {question}")
             print(f"Rule: {rule or '[not detected]'}")
-            print("Generating three rarity-focused candidates...")
-
-            # Request three ranked AI candidates.
-            candidates = generate_candidates(question, rule, region=region, count=3)
+            print("Generating three ranked candidates...")
+            category_match = re.search(r"(?:Category|Topic)\s*:\s*([^\n]+)", details["game_text"], re.I)
+            try:
+                active_journey = int(issue_number) if issue_number else None
+            except (TypeError, ValueError):
+                active_journey = None
+            solver_result = solve_question(
+                question, rule, region, remaining_seconds=max(0, question_deadline-time.monotonic()),
+                category=category_match.group(1).strip() if category_match else None,
+                active_journey=active_journey, cutoff_date=datetime.now().date().isoformat(),
+            )
+            candidates = solver_result.get("candidates", [])
+            try:
+                db.save_solver_run(solver_result, region, question_number)
+            except Exception as exc:
+                print(f"Solver metadata logging unavailable ({type(exc).__name__}); continuing.")
+            if solver_result.get("error"):
+                print(f"Solver fallback: {solver_result.get('fallback_behavior')} ({solver_result['error']})")
 
             # Print the candidate list for later review.
             for index, candidate in enumerate(candidates, start=1):
@@ -630,6 +667,7 @@ def run_journey(
             # Track the last candidate and detected result.
             last_candidate = ""
             result_found = False
+            submission_attempt_number = 0
 
             # Try candidates until accepted or time expires.
             for index, candidate in enumerate(candidates, start=1):
@@ -651,6 +689,8 @@ def run_journey(
                 # Fill and submit the candidate answer.
                 page.locator(ANSWER_SELECTOR).fill(answer)
                 page.locator(ANSWER_SELECTOR).press("Enter")
+                submission_attempt_number += 1
+                attempt_started = time.monotonic()
 
                 # Allow time for Boreen to process the answer.
                 response_deadline = min(
@@ -688,6 +728,7 @@ def run_journey(
                 if outcome == "rejected":
                     message = safe_inner_text(page.locator(FEEDBACK_SELECTOR))
                     print(f"Rejected {index}/3: {answer} — {message}")
+                    _log_candidate_attempt(solver_result, submission_attempt_number, index, "model", answer, "rejected", message, time.monotonic()-attempt_started)
                     save_attempt(
                         question_number, question, rule, answer, "rejected"
                     )
@@ -743,6 +784,7 @@ def run_journey(
                             print("Boreen's suggested answer was accepted.")
                             last_candidate = f"Boreen suggestion for: {answer}"
                             result_found = True
+                            _log_candidate_attempt(solver_result, submission_attempt_number, None, "boreen_suggestion", last_candidate, "accepted", "", time.monotonic()-attempt_started)
                             break
 
                         # Record a suggestion that Boreen also rejected.
@@ -755,6 +797,7 @@ def run_journey(
                                 f"Boreen suggestion for: {answer}",
                                 "suggestion_rejected",
                             )
+                            _log_candidate_attempt(solver_result, submission_attempt_number, None, "boreen_suggestion", f"Boreen suggestion for: {answer}", "rejected", "", time.monotonic()-attempt_started)
 
                     # Try the next AI candidate if no suggestion was accepted.
                     continue
@@ -762,11 +805,13 @@ def run_journey(
                 # Stop candidate submission when the page advances.
                 if outcome == "checkpoint":
                     print(f"Page transitioned after: {answer}")
+                    _log_candidate_attempt(solver_result, submission_attempt_number, index, "model", answer, "accepted", "", time.monotonic()-attempt_started)
                     result_found = True
                     break
 
                 # Avoid duplicate submissions when the response is unclear.
                 print(f"No clear response after submitting: {answer}")
+                _log_candidate_attempt(solver_result, submission_attempt_number, index, "model", answer, "unclear", "", time.monotonic()-attempt_started)
                 break
 
             # Wait for the score screen, including timer expiry.
@@ -818,7 +863,12 @@ def run_journey(
                 score=score_miles,
                 elapsed_seconds=elapsed,
                 status=result_status,
+                solver_run_id=solver_result.get("run_id"),
             )
+            try:
+                db.finish_solver_run(solver_result["run_id"], last_candidate, score_miles, elapsed)
+            except Exception as exc:
+                print(f"Solver outcome logging unavailable ({type(exc).__name__}); continuing.")
 
             # Keep the legacy attempt log for candidate-level analysis.
             save_attempt(
@@ -906,6 +956,7 @@ def run_journey(
                                 score=question_scores[6],
                                 elapsed_seconds=elapsed,
                                 status="inferred",
+                                solver_run_id=solver_result.get("run_id"),
                             )
                             print(f"Q7 score: {question_scores[6]} miles")
                         else:

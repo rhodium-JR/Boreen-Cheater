@@ -26,7 +26,7 @@ def conservative_input_token_estimate(text: str) -> int:
     return math.ceil(base * 0.75) + 64
 
 
-def get_client(max_retries: int | None = None) -> OpenAI:
+def get_client(max_retries: int | None = None, timeout: float | None = None) -> OpenAI:
     """Create an OpenAI client using the local environment key."""
     # Load private settings from the local .env file.
     load_dotenv()
@@ -42,6 +42,8 @@ def get_client(max_retries: int | None = None) -> OpenAI:
     options = {"api_key": api_key}
     if max_retries is not None:
         options["max_retries"] = max_retries
+    if timeout is not None:
+        options["timeout"] = timeout
     return OpenAI(**options)
 
 
@@ -59,6 +61,7 @@ def generate_candidates(
     structured_output: bool = False,
     max_input_tokens: int | None = None,
     api_max_retries: int | None = None,
+    api_timeout_seconds: float | None = None,
 ) -> list[dict[str, str]] | dict:
     """Generate concise answers, prioritising rarity without sacrificing validity."""
     # Explain the game and regional answer strategy.
@@ -189,7 +192,12 @@ Experimental selection guidance:
             )
     else:
         estimated_input_tokens = None
-    client = get_client() if api_max_retries is None else get_client(max_retries=api_max_retries)
+    client_options = {}
+    if api_max_retries is not None:
+        client_options["max_retries"] = api_max_retries
+    if api_timeout_seconds is not None:
+        client_options["timeout"] = api_timeout_seconds
+    client = get_client(**client_options)
     response = client.responses.create(**request)
 
     # Parse the model's structured text response.
@@ -214,6 +222,9 @@ Experimental selection guidance:
     # Validate the number of returned candidates.
     if not isinstance(candidates, list) or len(candidates) != count or any(
         not isinstance(item, dict) or not isinstance(item.get("answer"), str) or not item["answer"].strip()
+        or (structured_output and (not isinstance(item.get("reason"), str)
+            or item.get("popularity") not in {"low", "medium", "high"}
+            or item.get("validity_confidence") not in {"low", "medium", "high"}))
         for item in candidates
     ):
         raise RuntimeError(

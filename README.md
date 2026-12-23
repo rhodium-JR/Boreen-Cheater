@@ -87,6 +87,7 @@ The first time a regional launcher is used, sign in if desired. Its Firefox prof
 Local data is stored in:
 
 - data/archive.db — public historical answers collected by the independent archive scraper.
+- data/boreen.db — personal journeys, solver metadata, candidate attempts and results.
 - data/boreen_attempts.csv — candidate submissions and outcomes.
 - data/boreen_journeys.csv — per-question scores, total scores and solving times.
 - data/firefox-profile/ — existing England profile.
@@ -102,6 +103,24 @@ These files are excluded from Git.
 - A question result is marked confirmed when Boreen displays its score screen; missing earlier questions on a resumed daily journey are recorded as `code_error`.
 - The automated launcher clicks the homepage start/continue button when available. It reads the `.hud-q` question counter and uses the SQLite record for that region and date to recover missed questions. The final `.answers .qa` section is used to collect answer popularity and answer-count data. Headless mode requires each regional Firefox profile to already have a valid login if the site requires one.
 - Changes to Boreen's website may require selector updates.
+- Historical solving is the default (`BOREEN_SOLVER_MODE=historical`). It uses the
+  benchmarked GPT-6 Luna low-reasoning configuration, three structured candidates,
+  a 2,500-token input preflight limit, a 1,100-token output cap, and confidence-gated
+  archive evidence at threshold 0.18. Set `BOREEN_SOLVER_MODE=legacy` to restore
+  the original prompt path. The setting applies to every regional launcher and
+  `All.py`.
+- Historical evidence is restricted to successful archives dated before the
+  current game date and the active issue number is excluded. If the archive is
+  missing, stale (no successful regional archive in the preceding seven days),
+  or retrieval fails, the improved prompt runs without evidence. A failed request
+  with evidence can receive one no-evidence retry only when the question timer
+  still leaves at least eight seconds; API-level retries are disabled.
+- Solver diagnostics are stored additively in `data/boreen.db` (`solver_runs` and
+  `candidate_attempts`). Existing rows are preserved and appear under the
+  `unknown` configuration in summaries. The regional journey report and `All.py`
+  show averages, answer rates, errors, timing and estimated API expenditure.
+  Candidate/retrieval JSON includes historical provenance and all structured
+  fields; API credentials are never stored.
 
 Check Boreen's terms before using automated submissions on the live service.
 
@@ -238,8 +257,9 @@ Question scoring uses the first accepted candidate and labels an archive miss as
 unmatched, not confirmed invalid. `--questions` samples individual questions;
 no complete-journey performance is inferred from question averages.
 
-The experimental prompt path is opt-in through `benchmark_solver.py`; the
-production workflow retains its default prompt, model and low reasoning effort.
+The production workflow now uses the evaluated historical Strategy E profile by
+default. Offline benchmark tools remain separate and do not change production
+settings. Set `BOREEN_SOLVER_MODE=legacy` for the previous original-prompt path.
 Benchmark token caps default to 2,500 input tokens, 1,100 output tokens for low
 reasoning, and 1,300 output tokens for medium reasoning. These exceed the saved
 run's observed output maxima (846 low and 990 medium). The dry-run cost estimate
@@ -251,7 +271,7 @@ experimental confidence-gated path in `retrieve_experimental`. The experimental
 path carries question-level provenance, relevance-weights candidate scores and
 returns no candidates below its development-selected 0.18 confidence threshold. It still uses strict
 historical date cutoffs and excludes the benchmark target journey. The six
-factor-separated benchmark profiles are `A`–`F` (original/improved prompt ×
+factor-separated benchmark profiles include `A`–`I` (original/improved prompt ×
 low/medium reasoning, with retrieval enabled only for E/F). Run them explicitly
 with `py benchmark_solver.py --strategies A B C D E F ...`; all six use
 Structured Outputs, and the same call and budget safeguards apply. This is an

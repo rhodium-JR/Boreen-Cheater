@@ -84,8 +84,14 @@ Lightweight `unittest` coverage is in `tests/`; there is no configured CI workfl
 - Be explicit about how incomplete journeys and `code_error` scores affect averages.
 - Keep edition identity and game date in every journey/question query.
 
-## Historical retrieval experiments
-- Keep benchmark-only retrieval and structured response handling opt-in; production prompt/model/candidate flow must not change without an explicit request.
+## Production and historical retrieval
+- Production defaults to the evaluated Strategy E profile via `BOREEN_SOLVER_MODE=historical`; preserve `BOREEN_SOLVER_MODE=legacy` for the original prompt path.
+- Keep production retrieval at the evaluated 0.18 confidence threshold and retain the model's candidate order. Do not introduce ranking or prompt changes without an explicit request.
+- Production historical mode uses GPT-6 Luna, low reasoning, three candidates, Structured Outputs, 1,100 output tokens and a conservative 2,500-token input preflight.
+- Enforce `game_date < target_date` and exclude the active issue in every retrieval. If archive data is missing/outdated or retrieval fails, solve without evidence. Do not run archive analysis during timed gameplay.
+- Disable API retries. Any single no-evidence fallback is allowed only after an evidence-backed request failure and only when enough question time remains.
+- Persist solver settings, retrieval provenance, candidate objects/order, submissions, outcomes, timings, tokens and estimated cost in the personal database. Logging errors must not break gameplay. Historical old rows stay classified as unknown.
+- Benchmark API work is separate from gameplay; never make paid benchmark calls or run live journeys as tests without explicit authorization.
 - Enforce `game_date < target_date` and exclude the target journey in every retrieval evaluation. Never use target answers when constructing or ranking retrieval candidates.
 - Preserve retrieval provenance and report abstentions separately from unmatched generated answers.
 - Strict archive answer matching remains the benchmark default. Validated gameplay-equivalent rules require regression tests; diagnostic approximate matches must never award points.
@@ -104,4 +110,4 @@ Lightweight `unittest` coverage is in `tests/`; there is no configured CI workfl
 - `archive_retrieval.py` uses only source archive rows strictly earlier than the requested game date. If the date is missing, it returns no historical evidence. It does not query unrestricted answer statistics or association tables, preventing future-data leakage.
 - `benchmark_solver.py` is dry-run by default, uses a seeded regional/category/answer-list stratified sample and saves completed API rows for resume. API work requires `--execute`, `--max-calls`, `--max-budget`, and explicit or default token pricing assumptions.
 - Benchmark candidate scoring uses the first accepted candidate. An archive miss is unmatched, not proof of invalidity. The target answer list is accessed by the scoring function only after generation.
-- Experimental prompt additions and reasoning settings are optional parameters to `ai_solver.generate_candidates`; its defaults preserve the live solver configuration.
+- Experimental prompt additions and reasoning settings remain available for saved benchmark tools; the shared production wrapper selects the requested mode and preserves the exact evaluated E settings by default.

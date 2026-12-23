@@ -108,3 +108,13 @@ py -m compileall -q .
 - Local same-date/live/archive comparison found 202 exact-question overlaps. Strict answer matching recognized 114 and agreed on score for 115. A conservative validated-equivalence diagnostic recognized more, but still left 31 positive live answers unmatched; inspect `live_archive_discrepancies.csv` before treating any rule as ground truth.
 - No API calls or live journeys were made during this follow-up. Run the full unittest suite and compile check before future edits.
 - Verification for this follow-up: 45 unittest tests passed; `compileall -q .`, `git diff --check`, and benchmark CLI help all completed successfully.
+
+## Production integration (current local work)
+- The user authorised promotion of Strategy E only; no further benchmark calls or live journeys are in scope.
+- `production_solver.py` is the shared timer-aware wrapper. Historical mode is the default and uses GPT-6 Luna, low effort, the existing improved prompt, threshold 0.18 experimental retrieval, three candidates, Structured Outputs, 1,100 output tokens, and a 2,500-token conservative input preflight. It retains generated order. `BOREEN_SOLVER_MODE=legacy` selects the original prompt path.
+- Retrieval uses the current date as a strict cutoff, explicitly excludes the active issue, and currently falls back without evidence when no successful regional archive has a prior game date within seven days or retrieval raises. A failed evidence-backed generation can get one no-evidence attempt only if at least eight seconds remain. API retries are disabled.
+- `browser.py` connects this wrapper to every regional workflow, records full structured candidates and evidence/provenance, records submissions/outcomes, then links question rows to solver runs. Candidate logging failures are caught.
+- `database.py` adds `questions.solver_run_id`, `solver_runs`, and `candidate_attempts` through guarded additive creation/migration. Existing personal records remain intact; old rows are reported as `unknown`.
+- Regional and combined daily reports show configuration and observed question score/rate/error/time/cost summaries. Cost is an estimate based on saved token usage and the benchmark pricing assumption.
+- Local checks: `\.venv\Scripts\python.exe -m compileall -q .` and `\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Do not invoke a launcher for testing because that starts gameplay.
+- Known limitation: Boreen category is passed only when the existing visible `.play` text contains a `Category:` or `Topic:` label; no new DOM selector was introduced. A seven-day archive freshness window is an operational fallback guard, not a server publication guarantee.

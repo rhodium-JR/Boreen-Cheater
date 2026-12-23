@@ -46,6 +46,15 @@ def print_daily_summary() -> None:
 
         # Print the edition's individual question scores.
         print(f"\n{region_name}")
+        print(f"  Solver configuration: {result.get('solver_configuration', 'unknown')}")
+        for solver_stats in db.solver_performance_summary(region_name):
+            average_q = solver_stats["average_question_score"]
+            average_text = f"{average_q:.1f}" if average_q is not None else "n/a"
+            print(f"  {solver_stats['mode']} history: avg Q={average_text}, "
+                  f"100={solver_stats['perfect_rate']:.1%}, 75+={solver_stats['75_plus_rate']:.1%}, "
+                  f"unsuccessful={solver_stats['unsuccessful_rate']:.1%}, "
+                  f"code-error={solver_stats['code_error_rate']:.1%}, "
+                  f"cost=${solver_stats['estimated_cost_usd']:.4f}")
         for number, score in enumerate(score_values, start=1):
             score_text = f"{score} miles" if score is not None else "not recorded"
             print(f"  Q{number}: {score_text}")
@@ -76,6 +85,17 @@ def print_daily_summary() -> None:
         )
     else:
         print("Combined total: no completed editions recorded")
+    print("\nCombined solver performance:")
+    for stats in db.solver_performance_summary():
+        avg = f"{stats['average_question_score']:.1f}" if stats["average_question_score"] is not None else "n/a"
+        print(f"  {stats['mode']}: {stats['questions']} Qs, {avg} average, "
+              f"100={stats['perfect_rate']:.1%}, 75+={stats['75_plus_rate']:.1%}, "
+              f"code errors={stats['code_error_rate']:.1%}, cost=${stats['estimated_cost_usd']:.4f}")
+    for stats in db.solver_journey_summary():
+        avg_total = f"{stats['average_journey_score']:.1f}" if stats["average_journey_score"] is not None else "n/a"
+        rates = stats["rates"]
+        print(f"  {stats['mode']} completed journeys: {stats['journeys']}, average={avg_total}, "
+              f"625/650/675/700+={rates[625]:.1%}/{rates[650]:.1%}/{rates[675]:.1%}/{rates[700]:.1%}")
     print("=" * 58)
 
 
