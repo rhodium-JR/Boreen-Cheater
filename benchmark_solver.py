@@ -46,6 +46,13 @@ def output_token_limit(reasoning: str, low: int = 1100, medium: int = 1300) -> i
     return medium if reasoning == "medium" else low
 
 
+def candidate_detail_rows(candidates: list[dict]) -> list[dict]:
+    """Preserve structured candidate fields with their original list position."""
+    return [{"original_position": index, "answer": item["answer"], "reason": item.get("reason", ""),
+             "popularity": item.get("popularity"), "validity_confidence": item.get("validity_confidence")}
+            for index, item in enumerate(candidates, 1)]
+
+
 def sample_questions(count: int, regions: list[str] | None = None, seed: int = 17) -> list[dict]:
     """Select a reproducible round-robin regional/category-stratified sample."""
     with archive_database.connect() as db:
@@ -304,6 +311,27 @@ def run(args: argparse.Namespace) -> dict:
                     evidence_arg = ""
                 elif not profile:
                     evidence_arg = evidence_text(evidence)
+                if historical and profile:
+                    abstained = bool(strategy_evidence.get("abstained", False))
+                    evidence_supplied = bool(evidence_arg)
+                    row.update(retrieval_confidence=strategy_evidence.get("confidence", 0.0),
+                               retrieval_abstained=abstained,
+                               historical_evidence_supplied=evidence_supplied,
+                               retrieval_question_matches=strategy_evidence.get("question_matches", []),
+                               retrieval_candidate_provenance={
+                                   "high_scoring_candidates": strategy_evidence.get("high_scoring_candidates", []),
+                                   "associated_candidates": strategy_evidence.get("associated_candidates", []),
+                               },
+                               historical_question_contexts=[
+                                   {"region": q["region"], "journey_number": q["journey_number"],
+                                    "question_id": q["question_id"], "question_text": q["question_text"],
+                                    "relevance": q["relevance"], "exact_match": q["exact_match"],
+                                    "normalised_match": q["normalised_match"]}
+                                   for q in strategy_evidence.get("question_matches", [])
+                               ] if evidence_supplied else [],
+                               historical_evidence_answers=[
+                                   answer["answer"] for answer in strategy_evidence.get("high_scoring_candidates", []) + strategy_evidence.get("associated_candidates", [])
+                               ] if evidence_supplied else [])
                 call_started = time.perf_counter()
                 try:
                     generated = ai_solver.generate_candidates(
@@ -337,7 +365,7 @@ def run(args: argparse.Namespace) -> dict:
                 usage_total["output_tokens"] += output_tokens or 0
                 usage_total["estimated_cost_usd"] += cost
                 row.update(status="complete", reasoning=effort, candidates=answers,
-                           candidate_details=generated["candidates"],
+                           candidate_details=candidate_detail_rows(generated["candidates"]),
                            result=scored, response_seconds=response_seconds,
                            token_usage={"input": input_tokens, "output": output_tokens,
                                         "estimated_input_tokens": generated.get("estimated_input_tokens")},

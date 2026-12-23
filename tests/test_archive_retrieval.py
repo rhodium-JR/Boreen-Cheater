@@ -106,6 +106,17 @@ class RetrievalBenchmarkTests(unittest.TestCase):
         self.assertEqual(0.18, broad["confidence_threshold"])
         self.assertEqual(0.60, selective["confidence_threshold"])
 
+    def test_candidate_detail_rows_preserve_structured_fields_and_position(self):
+        rows = benchmark_solver.candidate_detail_rows([
+            {"answer": "First", "reason": "Fits", "popularity": "low", "validity_confidence": "high"},
+            {"answer": "Second", "reason": "Alternative", "popularity": "medium", "validity_confidence": "medium"},
+        ])
+        self.assertEqual(1, rows[0]["original_position"])
+        self.assertEqual("First", rows[0]["answer"])
+        self.assertEqual("low", rows[0]["popularity"])
+        self.assertEqual("high", rows[0]["validity_confidence"])
+        self.assertEqual(2, rows[1]["original_position"])
+
     def test_journey_sampling_prefers_questions_not_used_before(self):
         for journey in (3, 4):
             archive_database.save_journey("England", journey, f"2025-01-0{journey}", "x", 100,
